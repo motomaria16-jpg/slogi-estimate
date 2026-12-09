@@ -177,6 +177,8 @@
     const settings=normalizeSettings(source),version=text(catalog.catalogVersion);
     if(!version||!Array.isArray(catalog.sections)||!catalog.sections.length)throw new Error('В таблице не найден шаблон сметы.');
     if(text(settings.catalogVersion)===version)return settings;
+    const previousNotes=catalog.previousNotesById;
+    const migratingNotes=/^slogi-matrix-v1(?:-|$)/.test(text(settings.catalogVersion))&&previousNotes&&typeof previousNotes==='object';
     const knownIds=new Set(Array.isArray(settings.importedCatalogIds)?settings.importedCatalogIds:[]);
     const nextIds=new Set(knownIds);
     for(const imported of normalizeSettings(catalog).sections){
@@ -198,7 +200,19 @@
         for(const row of sourceSubsection.items){
           const itemKey=JSON.stringify([imported.id,sourceSubsection.kind,row.id]);
           nextIds.add(itemKey);
-          if(subsection&&!knownIds.has(itemKey)&&!subsection.items.some(item=>item.id===row.id))subsection.items.push(row);
+          if(!subsection)continue;
+          const existing=subsection.items.find(item=>item.id===row.id);
+          if(!existing&&!knownIds.has(itemKey))subsection.items.push(row);
+          if(existing&&migratingNotes&&has(previousNotes,row.id)){
+            const prior=text(previousNotes[row.id]);
+            const current=text(existing.notes);
+            if(current===prior)existing.notes=row.notes;
+            else{
+              const knownNotes=new Set([prior,current].flatMap(notes=>notes.split(' · ')));
+              const supplement=text(row.notes).split(' · ').filter(part=>!knownNotes.has(part));
+              if(supplement.length)existing.notes=[current,...supplement].filter(Boolean).join(' · ');
+            }
+          }
         }
       }
     }

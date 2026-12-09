@@ -166,12 +166,21 @@ test('settings import the matrix and update an open repair document without reop
     const imported = await page.evaluate(() => {
       const settings = window.SlogiPro.read().settings.repairEstimateTemplate
       return settings.sections.flatMap(section => section.subsections.flatMap(subsection =>
-        subsection.items.map(item => ({ name: item.name, scope: section.scope }))))
+        subsection.items.map(item => ({ id: item.id, name: item.name, notes: item.notes, scope: section.scope }))))
     })
     assert.ok(imported.some(row => row.scope === 'cabinet'), 'Cabinet positions are loaded')
     assert.ok(imported.some(row => row.scope === 'restroom'), 'Restroom positions are loaded')
-    if (repairMatrixPath) assert.ok(imported.length > 200, 'The supplied workbook has hundreds of positions')
-    else {
+    if (repairMatrixPath) {
+      const bySource = {}
+      for (const row of imported) {
+        const source = /^matrix-([a-z]+)-\d+$/.exec(row.id)?.[1]
+        if (source) bySource[source] = (bySource[source] || 0) + 1
+      }
+      assert.deepEqual(bySource, { materials: 23, furniture: 48, technology: 6, teaching: 168, supplies: 74, work: 2, budget: 6 })
+      assert.equal(imported.length, 327, 'The supplied workbook is imported in full')
+      assert.equal(imported.find(row => row.id === 'matrix-furniture-43')?.scope, 'cabinet')
+      assert.equal(imported.filter(row => row.notes?.includes('2-я точка')).length, 55)
+    } else {
       assert.deepEqual(imported.find(row => row.name === 'Стул кабинета (пробный)')?.scope, 'cabinet')
       assert.deepEqual(imported.find(row => row.name === 'Унитаз (пробный)')?.scope, 'restroom')
     }
@@ -241,6 +250,9 @@ test('settings import the matrix and update an open repair document without reop
         subsection.items.map(item => ({ templateItemId: item.templateItemId, quantity: item.quantity }))))
     })
     assert.deepEqual(quantities.filter(row => row.templateItemId === 'matrix-furniture-31').map(row => row.quantity), [1, 1, 1])
+    if (repairMatrixPath) {
+      assert.deepEqual(quantities.filter(row => row.templateItemId === 'matrix-furniture-43').map(row => row.quantity), [1, 1, 1])
+    }
     assert.deepEqual(quantities.filter(row => row.templateItemId === 'matrix-materials-24').map(row => row.quantity), [1, 1])
     await card.getByRole('button', { name: 'Открыть · Заказные позиции', exact: true }).click()
     const customOrders = card.getByRole('dialog', { name: 'Заказные позиции', exact: true })

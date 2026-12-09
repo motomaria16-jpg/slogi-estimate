@@ -45,12 +45,28 @@
     }catch(_error){return'';}
   }
   function link(sheet,row,columns){
-    for(const column of columns){
+    return links(sheet,row,columns)[0]||'';
+  }
+  function links(sheet,row,columns){
+    return [...new Set(columns.flatMap(column=>{
       const cell=sheet?.[column+row];
-      const result=url(cell?.l?.Target)||url(cell?.v)||url(text(cell?.v).match(/https?:\/\/[^\s]+/)?.[0]);
-      if(result)return result;
-    }
-    return'';
+      return [cell?.l?.Target,...(text(cell?.v).match(/https?:\/\/[^\s]+/g)||[])].map(url).filter(Boolean);
+    }))];
+  }
+  function joinNotes(parts){
+    return [...new Set(parts.map(text).filter(Boolean))].join(' · ');
+  }
+  function references(sheet,row){
+    const name=text(value(sheet,'J',row));
+    const quantity=text(value(sheet,'K',row));
+    const price=text(value(sheet,'L',row));
+    const room=text(value(sheet,'I',row));
+    const primaryLink=link(sheet,row,['F']);
+    const alternativeLinks=links(sheet,row,['F','G','H']).filter(target=>target!==primaryLink);
+    const originalNotes=joinNotes([value(sheet,'G',row),value(sheet,'H',row),...alternativeLinks]);
+    if(!name)return originalNotes;
+    const reference=[name,room,quantity&&'Количество '+quantity,price&&'Цена '+price+' ₽'].filter(Boolean).join(', ');
+    return joinNotes([originalNotes,'2-я точка — '+reference]);
   }
   function rowNumbers(sheet,column){
     const key=new RegExp('^'+column+'([1-9]\\d*)$');
@@ -66,7 +82,7 @@
       price:options.price===undefined?number(value(sheet,'B',row)):options.price,
       quantity:options.quantity===undefined?number(value(sheet,'C',row)):options.quantity,
       unit:options.unit||'шт.',
-      link:options.link||link(sheet,row,['F']),
+      link:options.link??link(sheet,row,['F']),
       customMade:Boolean(options.customMade),
       procurement:options.procurement!==false,
       notes:text(options.notes),
@@ -99,7 +115,8 @@
     if(missing.length)throw new Error('В матрице сметы отсутствуют листы '+missing.join(', ')+'.');
 
     const sections=new Map();
-    function add(sectionId,kind,position){
+    const previousNotesById={};
+    function add(sectionId,kind,position,previousNotes=''){
       if(!position.name)return;
       if(!sections.has(sectionId)){
         const [name,scope]=sectionDefaults[sectionId];
@@ -112,6 +129,7 @@
         section.subsections.push(subsection);
       }
       subsection.items.push(position);
+      if(position.notes!==previousNotes)previousNotesById[position.id]=previousNotes;
     }
 
     const materials=sheets.materials;
@@ -131,7 +149,7 @@
       const unit=quantityRule==='area'||quantityRule==='restroomArea'||[17,18,23,37,46].includes(row)?'м²':
         row===35?'пог. м':[9,11,26].includes(row)?'л':'шт.';
       add(restroom?'restroom':cabinet?'cabinet':'finishing','finishing',
-        item(materials,'materials',row,{quantity,quantityRule,unit}));
+        item(materials,'materials',row,{quantity,quantityRule,unit,notes:references(materials,row)}));
     }
 
     const furniture=sheets.furniture;
@@ -146,7 +164,7 @@
       if(heading==='кабинеты')furnitureSection='cabinet';
       if(heading==='помещение персонала')furnitureSection='staff';
       if(heading==='санузел')furnitureSection='restroom';
-      if((!usefulPosition(furniture,row)&&row!==72)||row===43||!name)continue;
+      if((!usefulPosition(furniture,row)&&row!==72)||!name)continue;
 
       const rowFormula=formula(furniture,'C',row);
       const special=/\(кабинет 4\)/i.test(name);
@@ -157,7 +175,10 @@
       const quantity=special||perRestroom||rowFormula==='D3'||/!H2$/.test(rowFormula)||[61,64].includes(row)?1:
         row===62?(number(value(furniture,'C',row))??0)/5:number(value(furniture,'C',row));
       const kind=row===76?'equipment':'furniture';
-      add(section,kind,item(furniture,'furniture',row,{quantity,customMade:customMade&&kind==='furniture',roomIndex:special?4:null}));
+      add(section,kind,item(furniture,'furniture',row,{
+        quantity,customMade:customMade&&kind==='furniture',roomIndex:special?4:null,
+        notes:references(furniture,row)
+      }));
     }
 
     const technology=sheets.technology;
@@ -177,11 +198,15 @@
       const perSchool=/^(\d+(?:[.,]\d+)?)\s+на школу$/i.exec(input);
       const quantity=perSchool?number(perSchool[1]):number(input);
       const rateText=text(value(teaching,'E',row));
-      const notes=[supplier,quantity===null?input:'',number(rateText)===null?rateText:''].filter(Boolean).join(' · ');
+      const previousNotes=[supplier,quantity===null?input:'',number(rateText)===null?rateText:''].filter(Boolean).join(' · ');
+      const [primaryLink='',...moreLinks]=links(teaching,row,['G','H','I','J']);
+      const comments=['G','H','I','J'].map(column=>text(value(teaching,column,row)))
+        .filter(comment=>comment&&!url(comment)&&!['ссылка','товар','ссылка на товар'].includes(comment.toLowerCase()));
+      const notes=joinNotes([previousNotes,...comments,...moreLinks]);
       add(wholeCenter?'teaching-sets':'cabinet','equipment',item(teaching,'teaching',row,{
         name:value(teaching,'C',row),quantity,price:number(rateText),notes,
-        link:link(teaching,row,['G','H','I','J'])
-      }));
+        link:primaryLink
+      }),previousNotes);
     }
 
     const supplies=sheets.supplies;
@@ -194,11 +219,13 @@
       // Keep a lot where a unit rate would alter the original line amount.
       const unitRate=quantity&&amount!==null?Number((amount/quantity).toFixed(2)):null;
       const lot=amount!==null&&(!quantity||Math.abs(quantity*unitRate-amount)>0.005);
+      const previousNotes=typeof input==='string'?text(input):'';
+      const notes=joinNotes([previousNotes,...links(supplies,row,['C']).slice(1)]);
       add('supplies','equipment',item(supplies,'supplies',row,{
         name:value(supplies,'B',row),quantity:lot?1:quantity,unit:lot?'компл.':unit,
-        price:lot?amount:unitRate,notes:typeof input==='string'?input:'',
+        price:lot?amount:unitRate,notes,
         link:link(supplies,row,['C'])
-      }));
+      }),previousNotes);
     }
 
     const work=sheets.work;
@@ -216,7 +243,7 @@
 
     const ordered=Object.keys(sectionDefaults).flatMap(id=>sections.has(id)?[sections.get(id)]:[]);
     if(!ordered.length)throw new Error('В матрице сметы не найдено ни одной позиции.');
-    return {catalogVersion:'slogi-matrix-v1',sections:ordered};
+    return {catalogVersion:'slogi-matrix-v2',sections:ordered,previousNotesById};
   }
 
   async function importWorkbook(file){
