@@ -11,9 +11,9 @@ const emit = defineEmits<{
   open: [item: any]
   primary: [item: any]
   remove: [item: any]
-  reject: [item: any]
 }>()
 const { api } = useSlogiRuntime()
+const { openRejection } = usePropertyRejection()
 
 const isProject = computed(() => Boolean(props.item?.phase0))
 const card = computed(() => isProject.value ? projectCard(props.item) : props.item)
@@ -71,7 +71,7 @@ const primaryLabel = computed(() => {
     <div class="premises-row__actions">
       <button class="button primary compact" type="button" @click="emit('primary', item)">{{ primaryLabel }}</button>
       <button v-if="context === 'search'" class="button compact" type="button" @click="emit('remove', item)">Удалить</button>
-      <button v-if="context === 'in-work' || context === 'proposal' || context === 'approval'" class="button danger compact" type="button" @click="emit('reject', item)">Отказ</button>
+      <button v-if="isProject" class="button danger compact" type="button" @click="openRejection(String(item.id))">Отказ</button>
     </div>
   </article>
 </template>

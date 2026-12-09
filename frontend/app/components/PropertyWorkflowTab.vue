@@ -7,7 +7,6 @@ const { api } = useSlogiRuntime()
 const { show } = useToast()
 const contact = reactive({ name: '', phone: '', email: '' })
 const viewing = reactive({ startsAt: '', assignedTo: '', reminder: 30 })
-const rejection = reactive({ reason: '', comment: '' })
 const photoInput = ref<HTMLInputElement | null>(null)
 const videoInput = ref<HTMLInputElement | null>(null)
 const busy = ref(false)
@@ -133,11 +132,6 @@ async function completeViewing() {
   catch (reason) { fail(reason) }
 }
 
-async function rejectProject() {
-  try { done(service().reject(props.project.id, { operationId: operation('reject'), reason: rejection.reason, comment: rejection.comment, actorId: actor.value.id, preserveProposalStage: pipeline.value === 'proposal_started' }), 'Отказ зафиксирован.') }
-  catch (reason) { fail(reason) }
-}
-
 async function startProposal() {
   if (!canStartProposal.value) return
   try {
@@ -167,7 +161,7 @@ async function startProposal() {
         <div class="card-actions"><button v-if="activeViewing?.status === 'scheduled'" class="button danger compact" @click="cancelViewing">Отменить просмотр</button><button class="button accent compact" :disabled="!contact.name || !viewing.assignedTo" @click="saveViewing">{{ activeViewing?.status === 'scheduled' ? 'Перенести' : 'Назначить' }}</button></div>
       </section>
 
-      <section class="form-card workflow-card">
+      <section class="form-card workflow-card workflow-card--media">
         <div class="card-heading"><h3>Фото и видео помещения</h3><span class="badge status">{{ attachments.length }} файлов</span></div>
         <p v-if="activeViewing && !viewingStarted" class="helper-text">Загрузка откроется после начала просмотра.</p>
         <div class="media-actions"><button class="button media" :disabled="!viewingStarted || busy" @click="photoInput?.click()">＋ Добавить фото</button><button class="button media" :disabled="!viewingStarted || busy" @click="videoInput?.click()">＋ Добавить видео</button></div>
@@ -180,14 +174,13 @@ async function startProposal() {
         <ul v-if="attachments.length" class="attachment-list"><li v-for="item in attachments" :key="item.id"><span><b>{{ item.kind === 'photo' ? 'Фото' : 'Видео' }}</b>{{ item.name }}</span><div class="attachment-actions"><button class="button compact" type="button" @click="downloadAttachment(item)">Скачать</button><button class="button compact danger" type="button" @click="removeAttachment(item)">Удалить</button></div></li></ul>
         <div class="card-actions"><button v-if="activeViewing?.status === 'scheduled'" class="button accent compact" :disabled="!canCompleteViewing" @click="completeViewing">Завершить просмотр</button><span v-else-if="activeViewing?.status === 'completed'" class="completion-state">Просмотр завершён</span></div>
       </section>
-
-      <section class="form-card workflow-card">
-        <div class="card-heading"><h3>Решение по помещению</h3><span class="badge status">{{ pipeline === 'viewing_completed' ? 'Готово к КП' : pipeline === 'proposal_started' ? 'На этапе КП' : 'Ожидает просмотра' }}</span></div>
-        <div class="reject-options"><label><input v-model="rejection.reason" type="radio" value="not_suitable_da" /> Не подходит ДА</label><label><input v-model="rejection.reason" type="radio" value="not_suitable_tu" /> Не подходят ТУ</label></div>
-        <label class="form-row textarea"><b>Комментарий</b><textarea v-model="rejection.comment" rows="3" placeholder="Зафиксируйте детали решения" /></label>
-        <div class="card-actions"><button class="button danger compact" :disabled="!rejection.reason || !rejection.comment" @click="rejectProject">Зафиксировать отказ</button></div>
-      </section>
     </div>
     <div v-if="pipeline === 'viewing_completed'" class="workflow-final-action"><button class="button accent" :disabled="!canStartProposal" :title="!canStartProposal && !busy ? 'Добавьте фото и видео завершённого просмотра' : ''" @click="startProposal">Сформировать КП</button></div>
   </div>
 </template>
+
+<style scoped>
+.workflow-card--media {
+  grid-column: 1 / -1;
+}
+</style>

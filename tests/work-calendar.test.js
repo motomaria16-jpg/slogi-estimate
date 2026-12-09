@@ -26,7 +26,7 @@ test('browser/CommonJS API exposes the pure domain and repository adapter contra
   assert.equal(globalThis.SlogiWorkCalendar,calendar);
   ['normalizeProject','pipelineStatus','isInWork','findOverlaps','getInAppReminders','schedule','reschedule','cancel','reject','complete','removeAttachment','startProposal','createService'].forEach(name=>assert.equal(typeof calendar[name],'function',name));
   assert.equal(calendar.TIME_ZONE,'Europe/Moscow');
-  assert.deepEqual(calendar.PIPELINE_STATUSES,['contact_pending','contacted','viewing_scheduled','viewing_completed','proposal_started','rejected']);
+  assert.deepEqual(calendar.PIPELINE_STATUSES,['contact_pending','contacted','viewing_scheduled','viewing_completed','proposal_started','rejected','archived']);
   assert.equal(calendar.moscowLocalToIso('2026-09-27T15:00'),'2026-09-27T12:00:00.000Z');
 });
 

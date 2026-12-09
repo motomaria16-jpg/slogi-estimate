@@ -4,7 +4,8 @@ import { approvalTabReady, listingUrlOf, pipelineStatus, propertyObjectData, pro
 type PropertyTab = 'object' | 'workflow' | 'proposal' | 'approval' | 'repair-documents' | 'repair-process' | 'repair-handover'
 
 const { state, close } = usePropertyModal()
-const { projects, refresh } = useProjects()
+const { projects, isArchived, refresh } = useProjects()
+const { openRejection } = usePropertyRejection()
 const { ready, api } = useSlogiRuntime()
 const { show } = useToast()
 const dialog = ref<HTMLDialogElement | null>(null)
@@ -16,6 +17,7 @@ const form = reactive<any>({})
 const saving = ref(false)
 const modalError = ref('')
 const project = computed(() => state.value.projectId ? projects.value.find(item => String(item.id) === String(state.value.projectId)) || null : null)
+const activeProjectArchived = computed(() => Boolean(project.value && isArchived(project.value)))
 const hasLeftSearch = computed(() => Boolean(project.value && api()?.phase0?.spaceLifecycle?.hasLeftSearch?.(project.value)))
 const canOpenProposal = computed(() => {
   if (!project.value) return false
@@ -150,6 +152,7 @@ watch(() => state.value.open, open => {
   } else if (dialog.value?.open) dialog.value.close()
 })
 watch(project, () => { if (state.value.open) resetForm() }, { deep: true })
+watch(activeProjectArchived, archived => { if (archived && state.value.open) close() })
 watch(canOpenProposal, enabled => {
   if (!enabled && activeTab.value === 'proposal') activeTab.value = canOpenWorkflow.value ? 'workflow' : 'object'
 })
@@ -282,10 +285,10 @@ async function save() {
 function changed(saved: any) { refresh(); state.value.projectId = saved.id; resetForm() }
 function toProposal(saved: any) { changed(saved); activeTab.value = 'proposal'; navigateTo('/proposal.html') }
 function toApproval(saved: any) { changed(saved); activeTab.value = 'approval'; navigateTo('/approvals.html') }
-function approvalDecision(saved: any, status: 'agreed' | 'rejected') {
+function approvalDecision(saved: any) {
   changed(saved)
   close()
-  if (status === 'agreed') navigateTo('/repair.html?section=documents')
+  navigateTo('/repair.html?section=documents')
 }
 function agreeApproval() { return approvalTab.value?.agree() }
 function repairDocumentsDecision(saved: any) {
@@ -316,7 +319,7 @@ function agreeRepairDocuments() { return repairDocumentsTab.value?.agreeDocument
         <PropertyObjectTab v-else-if="activeTab === 'object'" v-model="form" @resolve="resolveAddress" />
         <PropertyWorkflowTab v-else-if="activeTab === 'workflow' && project" :project="project" @changed="changed" @proposal="toProposal" />
         <PropertyProposalTab v-else-if="activeTab === 'proposal' && project" :project="project" @changed="changed" @started="toProposal" @approval="toApproval" />
-        <PropertyApprovalTab v-else-if="activeTab === 'approval' && project" ref="approvalTab" :project="project" @changed="changed" @decision="approvalDecision" />
+        <PropertyApprovalTab v-else-if="activeTab === 'approval' && project" ref="approvalTab" :project="project" @changed="changed" @agreed="approvalDecision" />
         <PropertyRepairStageTab v-else-if="activeTab === 'repair-documents' && project" ref="repairDocumentsTab" :project="project" section="documents" @changed="changed" @ready="repairDocumentsReady = $event" @agreed="repairDocumentsDecision" />
         <PropertyRepairStageTab v-else-if="activeTab === 'repair-process' && project" :project="project" section="repair" @changed="changed" />
         <PropertyRepairStageTab v-else-if="activeTab === 'repair-handover' && project" :project="project" section="handover" @changed="changed" />
@@ -325,6 +328,7 @@ function agreeRepairDocuments() { return repairDocumentsTab.value?.agreeDocument
         <p v-if="activeTab === 'object' && workflowHint" class="property-workflow-hint" aria-live="polite">{{ workflowHint }}</p>
         <button v-if="activeTab === 'approval'" class="button accent" :disabled="!canAgreeApproval" @click="agreeApproval">Согласовано</button>
         <button v-if="activeTab === 'repair-documents'" class="button accent" :disabled="!canAgreeRepairDocuments" @click="agreeRepairDocuments">Документы согласованы</button>
+        <button v-if="project && !activeProjectArchived" class="button danger" type="button" :disabled="saving" @click="openRejection(String(project.id))">Отказ</button>
         <button class="button" @click="close">Отменить</button>
         <button class="button primary" :disabled="saving" @click="save">Сохранить</button>
       </footer>

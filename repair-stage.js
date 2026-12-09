@@ -81,7 +81,7 @@
   function hasRepair(project){return Boolean(repairOf(project).stage);}
   function stageOf(project){return repairOf(project).stage;}
   function isRepairProject(project){
-    if(!project||project.deletedAt)return false;
+    if(!project||project.deletedAt||project.archive)return false;
     const stage=stageOf(project);
     return Boolean(stage&&stage!=='completed');
   }

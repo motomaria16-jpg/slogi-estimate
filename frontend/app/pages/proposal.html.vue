@@ -17,7 +17,6 @@ const visible = computed(() => proposalProjects.value.filter(project => {
 }))
 function open(project: any, tab: 'object' | 'workflow' | 'proposal' = 'proposal') { selectedId.value = project.id; openProject(project.id, 'proposal', tab) }
 function openFromMap(id: string) { const project = visible.value.find(item => String(item.id) === id); if (project) open(project) }
-function reject(project: any) { open(project, 'workflow') }
 </script>
 
 <template>
@@ -29,7 +28,7 @@ function reject(project: any) { open(project, 'workflow') }
       <div class="list-panel">
         <AppLoading v-if="!ready" />
         <div v-else-if="!visible.length" class="empty-state"><span>⌕</span><h2>Помещений на этапе КП пока нет</h2><p>После завершения просмотра нажмите «Сформировать КП» в карточке помещения.</p><NuxtLink class="button primary" to="/in-work.html">Перейти в «Помещения в работе»</NuxtLink></div>
-        <div v-else class="premises-list"><PremisesCard v-for="project in visible" :key="project.id" :item="project" context="proposal" :selected="selectedId === project.id" @open="open" @primary="open" @reject="reject" /></div>
+        <div v-else class="premises-list"><PremisesCard v-for="project in visible" :key="project.id" :item="project" context="proposal" :selected="selectedId === project.id" @open="open" @primary="open" /></div>
       </div>
       <aside class="map-panel">
         <div class="panel-heading"><div><h2>Расположение</h2><p>Объекты на этапе КП</p></div><span class="count-chip">{{ visible.length }} {{ visible.length === 1 ? 'точка' : 'точек' }}</span></div>

@@ -27,6 +27,7 @@ const groups = [
     label: '',
     links: [
       { to: '/slogi-objects.html', label: 'Текущие объекты СЛОГИ', shortLabel: 'Объекты СЛОГИ', icon: '▥' },
+      { to: '/archive.html', label: 'Архив', shortLabel: 'Архив', icon: '▣' },
       { to: '/settings.html', label: 'Настройки', shortLabel: 'Настройки', icon: '⚙' }
     ]
   }

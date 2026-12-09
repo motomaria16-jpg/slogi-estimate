@@ -43,7 +43,7 @@ const project = {
   } } }
 }
 await context.addInitScript(value => {
-  localStorage.setItem('slogi_locations_v1', JSON.stringify([value]))
+  if (!localStorage.getItem('slogi_locations_v1')) localStorage.setItem('slogi_locations_v1', JSON.stringify([value]))
   if (document.documentElement) document.documentElement.setAttribute('data-slogi-access', 'granted')
 }, project)
 await context.route('**/legacy/shared-workspace.js', route => route.fulfill({ status: 200, contentType: 'application/javascript', body: `
@@ -59,7 +59,7 @@ page.on('console', message => { if (message.type() === 'error') issues.push(mess
 try {
   await page.goto(`${origin}/approvals.html`, { waitUntil: 'domcontentloaded' })
   await page.getByRole('heading', { name: 'Согласование', exact: true }).waitFor()
-  await page.getByRole('button', { name: 'Отказ', exact: true }).click()
+  await page.getByRole('button', { name: 'Открыть согласование', exact: true }).click()
   await page.getByRole('heading', { name: 'Документы согласования' }).waitFor()
   await page.getByRole('link', { name: 'Открыть объявление' }).waitFor()
   assert.equal(await page.getByRole('link', { name: 'Открыть объявление' }).getAttribute('href'), 'https://example.test/listing/approval-browser-fixture')
@@ -77,7 +77,7 @@ try {
   }))
   assert.ok(desktop.overflow <= 1)
   assert.ok(desktop.bodyOverflow <= 1)
-  assert.equal(desktop.columns, 2)
+  assert.equal(desktop.columns, 1)
 
   await page.setViewportSize({ width: 920, height: 900 })
   const tablet = await page.locator('.property-card').evaluate(card => ({
@@ -105,8 +105,11 @@ try {
   }
 
   const inputs = page.locator('.approval-documents input[type="file"]')
+  const signedLeaseDate = page.locator('.approval-lease-date input')
   await inputs.nth(1).setInputFiles({ name: 'Подписанный ДА.pdf', mimeType: 'application/pdf', buffer: Buffer.from('signed lease') })
   await page.getByText('Подписанный ДА.pdf').waitFor()
+  await signedLeaseDate.fill('2026-10-28')
+  await signedLeaseDate.dispatchEvent('change')
   await inputs.nth(2).setInputFiles([
     { name: 'Выписка.pdf', mimeType: 'application/pdf', buffer: Buffer.from('ownership') },
     { name: 'Доверенность.pdf', mimeType: 'application/pdf', buffer: Buffer.from('authority') }
@@ -140,6 +143,8 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Согласовано', exact: true }).isDisabled(), true)
   await inputs.nth(1).setInputFiles({ name: 'Подписанный ДА.pdf', mimeType: 'application/pdf', buffer: Buffer.from('signed lease again') })
   await page.getByText('Подписанный ДА.pdf').waitFor()
+  await signedLeaseDate.fill('2026-10-28')
+  await signedLeaseDate.dispatchEvent('change')
 
   await ownershipSelect.selectOption({ label: 'Выписка.pdf' })
   page.once('dialog', dialog => dialog.accept())
@@ -151,10 +156,12 @@ try {
   const mobile = await page.locator('.property-card').evaluate(card => ({
     overflow: card.scrollWidth - card.clientWidth,
     tabOverflow: card.querySelector('.property-tabs').scrollWidth - card.querySelector('.property-tabs').clientWidth,
+    footerOverflow: card.querySelector('.property-footer').scrollWidth - card.querySelector('.property-footer').clientWidth,
     columns: getComputedStyle(card.querySelector('.approval-workflow')).gridTemplateColumns.trim().split(/\s+/).length
   }))
-  assert.ok(mobile.overflow <= 1)
+  assert.ok(mobile.overflow <= 1, JSON.stringify(mobile))
   assert.ok(mobile.tabOverflow <= 1)
+  assert.ok(mobile.footerOverflow <= 1)
   assert.equal(mobile.columns, 1)
   await page.setViewportSize({ width: 1440, height: 900 })
 
@@ -187,46 +194,11 @@ try {
   const repairTabLabels = () => repairCard.locator('.property-tabs button').evaluateAll(buttons => buttons.map(button => (button.textContent || '').replace(/·/g, '').trim()))
   assert.deepEqual(await repairTabLabels(), ['Документы', 'Ремонт', 'Выход из ремонта'])
   assert.deepEqual(await repairCard.locator('.property-tabs button').evaluateAll(buttons => buttons.map(button => button.disabled)), [false, true, true])
-  const repairActionGeometry = () => repairCard.locator('.repair-document-actions').evaluateAll(groups => groups.map(group => ({
-    x: group.getBoundingClientRect().x,
-    y: group.getBoundingClientRect().y,
-    width: group.getBoundingClientRect().width,
-    labels: Array.from(group.querySelectorAll('button')).map(button => button.textContent?.trim()),
-    disabled: Array.from(group.querySelectorAll('button')).map(button => button.disabled)
-  })))
-  const repairActionsBeforeUpload = await repairActionGeometry()
-  assert.equal(repairActionsBeforeUpload.length, 3)
-  for (const group of repairActionsBeforeUpload) {
-    assert.deepEqual(group.labels, ['Добавить', 'Скачать', 'Удалить'])
-    assert.deepEqual(group.disabled, [false, true, true])
-  }
-  const technicalTaskRow = repairCard.locator('.repair-document-row').filter({ hasText: 'Техническое задание' })
-  await technicalTaskRow.locator('input[type="file"]').setInputFiles({ name: 'Техническое задание.pdf', mimeType: 'application/pdf', buffer: Buffer.from('technical task') })
-  await technicalTaskRow.getByText('Техническое задание.pdf', { exact: true }).waitFor()
-  assert.equal(await technicalTaskRow.getByRole('button', { name: 'Скачать', exact: true }).isEnabled(), true)
-  assert.equal(await technicalTaskRow.getByRole('button', { name: 'Удалить', exact: true }).isEnabled(), true)
-  const repairActionsAfterUpload = await repairActionGeometry()
-  repairActionsAfterUpload.forEach((group, index) => {
-    assert.deepEqual(group.labels, repairActionsBeforeUpload[index].labels)
-    assert.ok(Math.abs(group.x - repairActionsBeforeUpload[index].x) <= 1)
-    assert.ok(Math.abs(group.y - repairActionsBeforeUpload[index].y) <= 1)
-    assert.ok(Math.abs(group.width - repairActionsBeforeUpload[index].width) <= 1)
-  })
+  await repairCard.locator('.repair-document-tabs').waitFor()
+  assert.equal(await repairCard.getByLabel('Дата подписания ДА').inputValue(), '2026-10-28')
   const repairDownloadPromise = page.waitForEvent('download')
-  await technicalTaskRow.getByRole('button', { name: 'Скачать', exact: true }).click()
-  assert.equal((await repairDownloadPromise).suggestedFilename(), 'Техническое задание.pdf')
-  page.once('dialog', dialog => dialog.accept())
-  await technicalTaskRow.getByRole('button', { name: 'Удалить', exact: true }).click()
-  await technicalTaskRow.getByText('Техническое задание.pdf', { exact: true }).waitFor({ state: 'detached' })
-  assert.equal(await technicalTaskRow.getByRole('button', { name: 'Скачать', exact: true }).isDisabled(), true)
-  assert.equal(await technicalTaskRow.getByRole('button', { name: 'Удалить', exact: true }).isDisabled(), true)
-  const repairActionsAfterDelete = await repairActionGeometry()
-  repairActionsAfterDelete.forEach((group, index) => {
-    assert.deepEqual(group.labels, repairActionsBeforeUpload[index].labels)
-    assert.ok(Math.abs(group.x - repairActionsBeforeUpload[index].x) <= 1)
-    assert.ok(Math.abs(group.y - repairActionsBeforeUpload[index].y) <= 1)
-    assert.ok(Math.abs(group.width - repairActionsBeforeUpload[index].width) <= 1)
-  })
+  await repairCard.getByRole('button', { name: 'Скачать выбранный XLSX' }).click()
+  assert.match((await repairDownloadPromise).suggestedFilename(), /\.xlsx$/u)
   const repairLayout = await repairCard.evaluate(card => ({
     overflow: card.scrollWidth - card.clientWidth,
     bodyOverflow: card.querySelector('.property-body').scrollHeight - card.querySelector('.property-body').clientHeight

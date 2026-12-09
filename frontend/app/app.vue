@@ -3,6 +3,7 @@
     <NuxtPage />
   </NuxtLayout>
   <PropertyCardModal />
+  <PropertyRejectionModal />
   <AiAssistantPanel />
   <AppToast />
 </template>

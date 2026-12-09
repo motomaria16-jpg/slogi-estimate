@@ -122,7 +122,7 @@ test('shared workspace actions, fixed property card and full calendar work in th
     assert.equal(firstTabHeight, secondTabHeight)
     const workflowBodyOverflow = await page.locator('.property-body').evaluate(body => body.scrollHeight - body.clientHeight)
     assert.ok(workflowBodyOverflow <= 1, `workflow_body_overflow:${workflowBodyOverflow}`)
-    assert.ok(workflowCardHeights.length >= 4)
+    assert.equal(workflowCardHeights.length, 3)
     assert.ok(Math.max(...workflowCardHeights) - Math.min(...workflowCardHeights) <= 1)
     await page.getByRole('heading', { name: 'Фото и видео помещения' }).waitFor()
     assert.equal(await page.getByText('Материалы остаются доступны после завершения: их можно добавлять и удалять.').count(), 0)
@@ -153,7 +153,7 @@ test('shared workspace actions, fixed property card and full calendar work in th
     assert.ok(await page.locator('.property-body').evaluate(body => body.scrollHeight - body.clientHeight <= 1))
     assert.ok(await page.locator('.proposal-package textarea').evaluate(textarea => textarea.scrollHeight - textarea.clientHeight <= 1))
     assert.equal((await page.locator('.property-dialog').boundingBox()).height, firstTabHeight)
-    assert.deepEqual(await page.locator('.property-footer .button').allTextContents(), ['Отменить', 'Сохранить'])
+    assert.deepEqual(await page.locator('.property-footer .button').allTextContents(), ['Отказ', 'Отменить', 'Сохранить'])
     assert.deepEqual(issues, [])
   } finally {
     await context.close().catch(() => {})

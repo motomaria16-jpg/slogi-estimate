@@ -10,9 +10,9 @@
   const DEFAULT_DURATION_MINUTES=60;
   const DEFAULT_REMINDER_MINUTES=Object.freeze([1440,60]);
   const PIPELINE_STATUSES=Object.freeze([
-    'contact_pending','contacted','viewing_scheduled','viewing_completed','proposal_started','rejected'
+    'contact_pending','contacted','viewing_scheduled','viewing_completed','proposal_started','rejected','archived'
   ]);
-  const TERMINAL_STATUSES=Object.freeze(['proposal_started','rejected']);
+  const TERMINAL_STATUSES=Object.freeze(['proposal_started','rejected','archived']);
   const VIEWING_STATUSES=Object.freeze(['scheduled','cancelled','completed']);
   const REJECTION_REASONS=Object.freeze(['not_suitable_da','not_suitable_tu']);
 
@@ -56,6 +56,7 @@
     if(PIPELINE_STATUSES.includes(legacy))return legacy;
     if(work&&work.stage==='proposal_handoff')return'proposal_started';
     if(work&&work.stage==='rejected')return'rejected';
+    if(work&&work.stage==='archived')return'archived';
     if(legacy==='in_work')return'contact_pending';
     return null;
   }
@@ -151,6 +152,7 @@
   }
 
   function isInWork(project){
+    if(project?.archive)return false;
     const card=project&&project.phase0&&project.phase0.spaceCard,work=card&&card.work,status=pipelineFrom(work);
     if(!work)return false;
     if(work.status==='closed'||['proposal_handoff','rejected'].includes(work.stage))return false;
@@ -356,7 +358,7 @@
   }
 
   function canStartProposal(project){
-    if(pipelineStatus(project)!=='viewing_completed')return false;
+    if(project?.archive||pipelineStatus(project)!=='viewing_completed')return false;
     const {hasPhoto,hasVideo}=proposalMedia(project?.phase0?.spaceCard?.work);
     return hasPhoto&&hasVideo;
   }

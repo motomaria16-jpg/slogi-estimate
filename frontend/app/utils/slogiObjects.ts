@@ -11,7 +11,7 @@ const OPEN_CENTER_STATUSES = new Set([
 ])
 
 export function isSlogiObject(value: any) {
-  if (!value || value.deletedAt) return false
+  if (!value || value.deletedAt || value.archive || value.status === 'Архив' || value.projectStatus === 'Архив') return false
   const center = value.slogiCenter && typeof value.slogiCenter === 'object' ? value.slogiCenter : {}
   const status = String(value.centerStatus || value.slogiCenterStatus || center.status || '').trim().toLocaleLowerCase('ru')
   return value.entityType === 'slogi_center'

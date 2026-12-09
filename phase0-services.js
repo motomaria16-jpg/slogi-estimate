@@ -98,24 +98,66 @@ function projectPipelineStatus(project){
   const work=projectWork(project),pipeline=work.pipeline&&typeof work.pipeline==='object'?work.pipeline:{};
   return String(pipeline.status||work.pipelineStatus||'');
 }
+const LEGACY_REJECTION_LABELS={
+  not_suitable_da:'Не подходит ДА',
+  not_suitable_tu:'Не подходят ТУ',
+  rent_rate:'Не сошлись по ставке',
+  rent_holidays:'Не сошлись по арендным каникулам',
+  contract_terms:'Не сошлись по условиям договора',
+  other:'Иная причина'
+};
+function legacyArchiveInfo(reason,comment,at,actorId,previousStage){
+  const rawReason=String(reason||'').trim();
+  const label=Object.hasOwn(LEGACY_REJECTION_LABELS,rawReason)?LEGACY_REJECTION_LABELS[rawReason]:rawReason;
+  const details=String(comment||'').trim();
+  return {
+    reason:rawReason==='other'&&details?details:[label,details].filter(Boolean).join(' — '),
+    at:at||null,
+    actorId:actorId||null,
+    previousStage
+  };
+}
+function archiveInfo(project){
+  if(!project||project.deletedAt)return null;
+  if(project.archive)return project.archive;
+  const phase=project.phase0||{},work=projectWork(project),pipeline=work.pipeline||{};
+  const status=projectPipelineStatus(project),approval=work.approval||{};
+  if(approval.status==='rejected'||status==='archived'||work.stage==='archived'){
+    return legacyArchiveInfo(approval.rejectionReason||pipeline.approvalRejectionReason,approval.rejectionComment||pipeline.approvalRejectionComment,approval.decidedAt||pipeline.approvalDecidedAt||pipeline.updatedAt,approval.decidedById||pipeline.approvalDecidedById,'approval_pending');
+  }
+  if(status==='rejected'||work.stage==='rejected'||work.status==='rejected'){
+    const rejection=work.rejection||{};
+    return legacyArchiveInfo(rejection.reasonCode||pipeline.reason,rejection.comment||pipeline.rejectionComment,rejection.at||pipeline.rejectedAt||pipeline.updatedAt,rejection.actorId||pipeline.rejectedById,'in_work');
+  }
+  if(phase.status===STATUS.REJECTED&&phase.rejection){
+    return legacyArchiveInfo(phase.rejection.reason,'',phase.rejection.date,phase.rejection.user?.id,'search');
+  }
+  if([project.status,project.projectStatus].some(status=>['архив','archived'].includes(norm(status)))){
+    const rejection=project.rejection||phase.rejection||{};
+    return legacyArchiveInfo(rejection.reason||project.rejectionReason,rejection.comment||project.rejectionComment,rejection.at||rejection.date||project.archivedAt,rejection.actorId||rejection.user?.id,'');
+  }
+  return null;
+}
+function isArchivedProject(project){return Boolean(archiveInfo(project));}
 function isActiveWorkProject(project){
   const work=projectWork(project);
-  return work.status==='in_work'&&!WORK_EXIT_STAGES.has(String(work.stage||''))&&!WORK_EXIT_PIPELINES.has(projectPipelineStatus(project));
+  return !isArchivedProject(project)&&work.status==='in_work'&&!WORK_EXIT_STAGES.has(String(work.stage||''))&&!WORK_EXIT_PIPELINES.has(projectPipelineStatus(project));
 }
 function hasLeftSearch(project){
   const work=projectWork(project),legacyInWork=Number(project&&project.lifecyclePhase)>=1||project&&project.status==='В работе'||project&&project.projectStatus==='В работе'||Boolean(project&&project.actualOpeningDate);
-  return Boolean(work.takenAt||['in_work','closed'].includes(String(work.status||''))||WORK_EXIT_STAGES.has(String(work.stage||''))||WORK_EXIT_PIPELINES.has(projectPipelineStatus(project))||legacyInWork);
+  return Boolean(isArchivedProject(project)||work.takenAt||['in_work','closed'].includes(String(work.status||''))||WORK_EXIT_STAGES.has(String(work.stage||''))||WORK_EXIT_PIPELINES.has(projectPipelineStatus(project))||legacyInWork);
 }
 function isSearchCandidateProject(project){
   return Boolean(project&&project.id!=null&&!project.deletedAt&&project.phase0&&typeof project.phase0==='object'&&!hasLeftSearch(project));
 }
-const spaceLifecycle={projectWork,projectPipelineStatus,isActiveWorkProject,hasLeftSearch,isSearchCandidateProject};
+const spaceLifecycle={projectWork,projectPipelineStatus,isActiveWorkProject,hasLeftSearch,isSearchCandidateProject,isArchivedProject,archiveInfo};
 
 class ProjectRepository{
   listAll(){return P.readLocations().filter(x=>x&&x.id&&!x.deletedAt)}
   listPhase0(){return this.listAll().filter(x=>x.phase0&&typeof x.phase0==='object')}
   listSearchCandidates(){return this.listPhase0().filter(isSearchCandidateProject)}
   listInWork(){return this.listPhase0().filter(isActiveWorkProject)}
+  listArchived(){return this.listAll().filter(isArchivedProject)}
   get(id){return this.listAll().find(x=>String(x.id)===String(id))||null}
   findByListing(source,externalId,listingUrl){
     const sourceKey=norm(source),idKey=String(externalId||'').trim(),urlKey=normalizeUrl(listingUrl);
@@ -133,6 +175,7 @@ class ProjectRepository{
     const all=P.readLocations(),index=all.findIndex(x=>x&&String(x.id)===String(id));
     if(index<0)throw new Phase0Error('Объект не найден. Возможно, он был удалён.','PROJECT_NOT_FOUND');
     const current=all[index],currentRevision=Number(current.phase0&&current.phase0.revision)||0;
+    if(isArchivedProject(current))throw new Phase0Error('Помещение уже в архиве.','PROJECT_ARCHIVED');
     if(expectedRevision!=null&&Number(expectedRevision)!==currentRevision)throw new RevisionConflictError(clone(current));
     const nextPhase=Object.assign(defaultPhase0(),clone(current.phase0||{}),clone(phase0||{}),{revision:currentRevision+1,updatedAt:now()});
     const next=Object.assign({},current,clone(shared||{}),{phase0:nextPhase,updatedAt:now()});next.phase0.spaceCard=canonicalSpaceCard(next);
@@ -142,10 +185,44 @@ class ProjectRepository{
     const all=P.readLocations(),index=all.findIndex(x=>x&&String(x.id)===String(id));
     if(index<0)throw new Phase0Error('Объект не найден.','PROJECT_NOT_FOUND');
     const current=clone(all[index]),currentRevision=Number(current.phase0&&current.phase0.revision)||0;
+    if(isArchivedProject(current))throw new Phase0Error('Помещение уже в архиве.','PROJECT_ARCHIVED');
     if(expectedRevision!=null&&Number(expectedRevision)!==currentRevision)throw new RevisionConflictError(clone(current));
     const next=mutator(current)||current;
     next.phase0=Object.assign(defaultPhase0(),next.phase0||{},{revision:currentRevision+1,updatedAt:now()});next.phase0.spaceCard=canonicalSpaceCard(next);next.updatedAt=now();
     all[index]=next;this.write(all,reason);return clone(next);
+  }
+  archive(id,reason,actorId){
+    const explanation=String(reason||'').trim();
+    if(!explanation)throw new Phase0Error('Укажите причину отказа.','ARCHIVE_REASON_REQUIRED');
+    const all=P.readLocations(),index=all.findIndex(item=>item&&String(item.id)===String(id)&&!item.deletedAt);
+    if(index<0)throw new Phase0Error('Помещение не найдено.','PROJECT_NOT_FOUND');
+    const project=clone(all[index]);
+    if(isArchivedProject(project))throw new Phase0Error('Помещение уже в архиве.','PROJECT_ARCHIVED');
+    const at=now(),work=projectWork(project),phase=project.phase0,center=project.slogiCenter||{};
+    const isCenter=project.entityType==='slogi_center'||Boolean(project.actualOpeningDate||center.openedAt)||
+      project.centerOperational===true||project.isSlogiCenterOpen===true||center.isOpen===true||
+      ['open','opened','operating','active','открыт','открыта','работает','действует','завершён'].includes(norm(project.centerStatus||project.slogiCenterStatus||center.status));
+    const previousStage=isCenter?'slogi_center':work.repair?.stage||projectPipelineStatus(project)||work.stage||'search';
+    project.archive={reason:explanation,at,actorId:actorId||null,previousStage};
+    project.updatedAt=at;
+    if(phase&&typeof phase==='object'){
+      phase.revision=(Number(phase.revision)||0)+1;
+      phase.updatedAt=at;
+      if(phase.spaceCard){
+        const viewings=Array.isArray(work.viewings)?work.viewings.map(viewing=>{
+          if(viewing?.status!=='scheduled')return viewing;
+          const reminders=(Array.isArray(viewing.reminders)?viewing.reminders:[]).map(reminder=>
+            reminder?.status==='pending'?{...reminder,status:'cancelled'}:reminder);
+          return {...viewing,status:'cancelled',cancelledAt:at,cancellationReason:'project_archived',updatedAt:at,reminders};
+        }):[];
+        phase.spaceCard.work={...work,status:'closed',stage:'archived',activeViewingId:null,viewings,
+          pipeline:{...work.pipeline,status:'archived',updatedAt:at}
+        };
+      }
+    }
+    all[index]=project;
+    this.write(all,'phase0-project-archive');
+    return clone(project);
   }
   persistAutomaticGeocodes(updates){
     const all=P.readLocations(),result={updated:[],skipped:[]},unique=new Map();let touched=false;
@@ -153,7 +230,7 @@ class ProjectRepository{
     unique.forEach((update,id)=>{
       const index=all.findIndex(project=>project&&String(project.id)===id);if(index<0){result.skipped.push({projectId:id,reason:'not_found'});return}
       const current=all[index],phase=current.phase0||{},revision=Number(phase.revision)||0,geo=normalizeGeo({lat:update.latitude,lng:update.longitude}),status=String(update.clusterStatus||''),resolution=String(update.clusterResolutionSource||''),card=phase.spaceCard&&typeof phase.spaceCard==='object'?phase.spaceCard:{};
-      if(current.deletedAt||norm(phase.source||current.source)!=='cian'){result.skipped.push({projectId:id,reason:'ineligible'});return}
+      if(current.deletedAt||isArchivedProject(current)||norm(phase.source||current.source)!=='cian'){result.skipped.push({projectId:id,reason:'ineligible'});return}
       if(addressKey(current.address)!==addressKey(update.addressKey)){result.skipped.push({projectId:id,reason:'address_changed'});return}
       if(update.expectedRevision==null||Number(update.expectedRevision)!==revision){result.skipped.push({projectId:id,reason:'revision_conflict'});return}
       if(['geo','cluster','competitive'].some(key=>card[key]&&card[key].resolutionSource==='manual')){result.skipped.push({projectId:id,reason:'manual_override'});return}
@@ -192,7 +269,7 @@ class ProjectRepository{
     const metrics=Array.isArray(rows)?rows:[],all=P.readLocations(),changes=[];let touched=false;
     const findMetric=p=>{const idKey=clusterKey(p.clusterId),nameKey=clusterKey(p.clusterName);return metrics.find(row=>Boolean((idKey&&(sameCluster(row.clusterId,idKey)||sameCluster(row.clusterName,idKey)))||(nameKey&&(sameCluster(row.clusterName,nameKey)||sameCluster(row.clusterId,nameKey)))))||null};
     all.forEach((project,index)=>{
-      if(!project||!project.phase0)return;
+      if(!project||!project.phase0||isArchivedProject(project))return;
       const metric=findMetric(project);
       const snapshot=metric?{clusterId:metric.clusterId||project.clusterId||'',clusterName:metric.clusterName||project.clusterName||'',rating:nullableNumber(metric.rating),averageRentPerSqm:nullableNumber(metric.averageRentPerSqm),sourceVersion:sourceMeta.version||'',syncedAt:sourceMeta.syncedAt||now()}:null;
       const before=project.phase0.clusterSnapshot||null;
@@ -649,6 +726,11 @@ function transitionRequirements(project,competitiveRepository){
 class Phase0Service{
   constructor({projectRepository,competitiveRepository,fileService,auditService}){this.projects=projectRepository;this.competitive=competitiveRepository;this.files=fileService;this.audit=auditService}
   actor(){return P.actor()}
+  archiveProject(projectId,reason){
+    const actor=this.actor(),saved=this.projects.archive(projectId,reason,actor?.id||null);
+    this.audit.record(saved.id,'phase0-project-archive','Помещение перенесено в архив',{reason:saved.archive.reason,previousStage:saved.archive.previousStage});
+    return saved;
+  }
   buildCandidate(draft,existing){
     const base=existing&&existing.phase0?clone(existing.phase0):defaultPhase0(),stamp=now(),actor=this.actor(),status=STATUSES.includes(draft.status)?draft.status:STATUS.NO_ANSWER,rawListingUrl=String(draft.listingUrl||'').trim(),listingUrl=safeHttpUrl(rawListingUrl)||rawListingUrl,source=safeHttpUrl(listingUrl)?(detectListingSource(listingUrl)||'external'):'manual';
     const existingGlobalStatus=String(existing&&(existing.status||existing.projectStatus)||''),globalStatus=STATUSES.includes(existingGlobalStatus)?(Number(existing&&existing.lifecyclePhase)>=1?'В работе':'Новый'):(existingGlobalStatus||'Новый');
@@ -730,7 +812,7 @@ class Phase0Service{
   openCentersInCluster(clusterId,clusterName,excludeProjectId=''){
     const openStatuses=['open','opened','operating','active','открыт','открыта','работает','действует','завершён'];
     return this.projects.listAll().filter(project=>{
-      if(String(project.id)===String(excludeProjectId||''))return false;
+      if(String(project.id)===String(excludeProjectId||'')||isArchivedProject(project))return false;
       const same=Boolean((clusterId&&(sameCluster(project.clusterId,clusterId)||sameCluster(project.clusterName,clusterId)))||(clusterName&&(sameCluster(project.clusterName,clusterName)||sameCluster(project.clusterId,clusterName))));
       if(!same)return false;
       const center=project.slogiCenter&&typeof project.slogiCenter==='object'?project.slogiCenter:{};
@@ -776,6 +858,7 @@ class Phase0Service{
   }
   takeSpaceIntoWork(projectId,{useSavedContext=false}={}){
     const current=this.projects.get(projectId);if(!current)throw new Phase0Error('Помещение не найдено.','PROJECT_NOT_FOUND');
+    if(isArchivedProject(current))throw new Phase0Error('Помещение уже в архиве.','PROJECT_ARCHIVED');
     const model=window.SlogiSearchSpaceCard;if(!model||typeof model.normalize!=='function')throw new Phase0Error('Модель карточки помещения не подключена.','SPACE_CARD_UNAVAILABLE');
     const stored=current.phase0&&current.phase0.spaceCard||{},geo=projectGeo(current),located=geo?clusterService.locate(geo.lat,geo.lng):{status:'invalid'};
     const existingWork=stored.work&&typeof stored.work==='object'?stored.work:{},existingPipeline=existingWork.pipeline&&existingWork.pipeline.status||existingWork.pipelineStatus||'';

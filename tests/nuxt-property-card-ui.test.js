@@ -209,12 +209,12 @@ test('workspace headers share actions and calendar supports planning and externa
   assert.match(calendar, /calendar\.google\.com/)
 })
 
-test('proposal list exposes rejection and map markers open the canonical card', () => {
+test('all property lists share the rejection dialog and proposal map markers open the canonical card', () => {
   const card = read('frontend/app/components/PremisesCard.vue')
   const map = read('frontend/app/components/PremisesMap.client.vue')
   const proposal = read('frontend/app/pages/proposal.html.vue')
-  assert.match(card, /context === 'in-work' \|\| context === 'proposal'/)
-  assert.match(proposal, /@reject="reject"/)
+  assert.match(card, /openRejection\(String\(item\.id\)\)/)
+  assert.doesNotMatch(proposal, /@reject="reject"/)
   assert.match(proposal, /openProject\(project\.id, 'proposal', tab\)/)
   assert.match(map, /if \(!slogiObject\) emit\('open', id\)/)
 })
@@ -227,7 +227,8 @@ test('approval keeps agreement in the shared footer and the card header is stabl
   const css = read('frontend/app/assets/css/main.css')
   assert.doesNotMatch(approval, /Для согласования нужны подписанный ДА/)
   assert.doesNotMatch(approval, /Для варианта «Иная причина» комментарий обязателен/)
-  assert.match(approval, /<h3>Решение об отказе<\/h3>/)
+  assert.doesNotMatch(approval, /Решение об отказе|Выберите причину|>Не согласовано<\/button>/)
+  assert.doesNotMatch(read('frontend/app/components/PropertyWorkflowTab.vue'), /Решение по помещению|Зафиксировать отказ|reject-options/)
   assert.doesNotMatch(approval, />Согласовано<\/button>/)
   assert.match(modal, /<footer class="property-footer"[^>]*>[\s\S]*?<button v-if="activeTab === 'approval'"[^>]*>Согласовано<\/button>/)
   assert.match(modal, /v-if="activeTab === 'repair-documents'"[^>]*>Документы согласованы<\/button>/)
@@ -261,12 +262,12 @@ test('property object hides coordinates while preserving internal geodata', () =
   assert.match(css, /\.inline-data-strip \{[^}]*grid-template-columns: minmax\(330px, 1\.6fr\) auto minmax\(230px, 1fr\)/)
 })
 
-test('approval list exposes the refusal action and opens the canonical approval form', () => {
+test('approval list opens the canonical approval form and uses the shared refusal action', () => {
   const card = read('frontend/app/components/PremisesCard.vue')
   const approval = read('frontend/app/pages/approvals.html.vue')
   assert.match(card, /context === 'approval'/)
-  assert.match(approval, /@reject="reject"/)
-  assert.match(approval, /function reject\(project: any\) \{ open\(project\) \}/)
+  assert.doesNotMatch(approval, /@reject="reject"|function reject\(/)
+  assert.match(card, /openRejection\(String\(item\.id\)\)/)
   assert.match(approval, /openProject\(project\.id, 'approval', 'approval'\)/)
 })
 

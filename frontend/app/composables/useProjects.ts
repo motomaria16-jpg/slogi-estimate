@@ -7,17 +7,23 @@ export function useProjects() {
     projects.value = runtime?.phase0?.projectRepository?.listAll?.() || []
   }
 
-  const searchProjects = computed(() => projects.value.filter((project) => {
+  function isArchived(project: any) {
+    return Boolean(api()?.phase0?.spaceLifecycle?.isArchivedProject?.(project))
+  }
+
+  const activeProjects = computed(() => projects.value.filter(project => !isArchived(project)))
+  const archivedProjects = computed(() => projects.value.filter(isArchived))
+  const searchProjects = computed(() => activeProjects.value.filter((project) => {
     const lifecycle = api()?.phase0?.spaceLifecycle
     return lifecycle?.isSearchCandidateProject ? lifecycle.isSearchCandidateProject(project) : false
   }))
-  const inWorkProjects = computed(() => projects.value.filter((project) => {
+  const inWorkProjects = computed(() => activeProjects.value.filter((project) => {
     const lifecycle = api()?.phase0?.spaceLifecycle
     return lifecycle?.isActiveWorkProject ? lifecycle.isActiveWorkProject(project) : false
   }))
-  const proposalProjects = computed(() => projects.value.filter(project => api()?.proposal?.isProposalProject?.(project)))
-  const approvalProjects = computed(() => projects.value.filter(project => api()?.approval?.isApprovalProject?.(project)))
-  const repairProjects = computed(() => projects.value.filter(project => api()?.repair?.isRepairProject?.(project)))
+  const proposalProjects = computed(() => activeProjects.value.filter(project => api()?.proposal?.isProposalProject?.(project)))
+  const approvalProjects = computed(() => activeProjects.value.filter(project => api()?.approval?.isApprovalProject?.(project)))
+  const repairProjects = computed(() => activeProjects.value.filter(project => api()?.repair?.isRepairProject?.(project)))
 
   if (import.meta.client) {
     const events = ['slogi:runtime-ready', 'slogi:locations-updated', 'slogi:workspace-updated', 'slogi:shared-workspace-ready']
@@ -29,5 +35,5 @@ export function useProjects() {
     onBeforeUnmount(() => events.forEach(name => window.removeEventListener(name, refresh)))
   }
 
-  return { projects: readonly(projects), searchProjects, inWorkProjects, proposalProjects, approvalProjects, repairProjects, refresh }
+  return { projects: readonly(projects), activeProjects, archivedProjects, isArchived, searchProjects, inWorkProjects, proposalProjects, approvalProjects, repairProjects, refresh }
 }

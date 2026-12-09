@@ -18,6 +18,8 @@ interface CalendarEvent {
 
 const props = defineProps<{ projects: readonly any[] }>()
 const { api, ready } = useSlogiRuntime()
+const { isArchived } = useProjects()
+const { openRejection } = usePropertyRejection()
 const { show } = useToast()
 const activeDate = ref(new Date())
 const view = ref<CalendarView>('month')
@@ -46,6 +48,7 @@ function refreshManualTasks() {
 const events = computed<CalendarEvent[]>(() => {
   const result: CalendarEvent[] = []
   props.projects.forEach(project => {
+    if (isArchived(project)) return
     const work = projectWork(project)
     ;(work.viewings || []).filter((item: any) => item.status !== 'cancelled' && !item.calendarDeletedAt).forEach((item: any) => result.push({
       id: String(item.id), projectId: String(project.id), source: 'viewing', type: 'Просмотр', title: project.address,
@@ -97,6 +100,11 @@ const days = computed(() => {
     })
   }
   return result
+})
+watch(events, current => {
+  const exists = (event: CalendarEvent) => current.some(item => item.source === event.source && item.id === event.id)
+  if (selectedEvent.value && !exists(selectedEvent.value)) selectedEvent.value = null
+  if (reminderEvent.value && !exists(reminderEvent.value)) reminderEvent.value = null
 })
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 
@@ -333,7 +341,7 @@ onBeforeUnmount(() => { window.removeEventListener('slogi:professional-state', h
 
   <div v-if="editorOpen" class="calendar-modal-backdrop" @click.self="editorOpen = false"><section class="calendar-modal" role="dialog" aria-modal="true"><header><h2>{{ editingId ? 'Изменить задачу' : 'Новая задача' }}</h2><button class="close-button" @click="editorOpen = false">×</button></header><label class="stacked-field"><span>Название</span><input v-model="taskForm.title" /></label><div class="calendar-form-grid"><label class="stacked-field"><span>Дата</span><input v-model="taskForm.date" type="date" /></label><label class="stacked-field"><span>Время</span><input v-model="taskForm.time" type="time" /></label></div><div class="calendar-form-grid"><label class="stacked-field"><span>Длительность</span><select v-model.number="taskForm.duration"><option :value="30">30 минут</option><option :value="60">1 час</option><option :value="90">1,5 часа</option><option :value="120">2 часа</option></select></label><label class="stacked-field"><span>Напомнить</span><select v-model.number="taskForm.reminder"><option :value="0">Не напоминать</option><option :value="15">За 15 минут</option><option :value="30">За 30 минут</option><option :value="60">За 1 час</option><option :value="1440">За 1 день</option></select></label></div><label class="stacked-field"><span>Ответственный</span><input v-model="taskForm.responsible" /></label><label class="stacked-field"><span>Описание</span><textarea v-model="taskForm.description" rows="3" /></label><footer><button v-if="editingId" class="button danger" @click="removeTask">Удалить</button><span /><button class="button" @click="editorOpen = false">Отменить</button><button class="button primary" @click="saveTask">Сохранить</button></footer></section></div>
 
-  <div v-if="selectedEvent" class="calendar-modal-backdrop" @click.self="selectedEvent = null"><section class="calendar-modal compact" role="dialog" aria-modal="true"><header><h2>{{ selectedEvent.type }}</h2><button class="close-button" @click="selectedEvent = null">×</button></header><h3>{{ selectedEvent.title }}</h3><p>{{ formatDate(selectedEvent.at, true) }}</p><p>Ответственный: {{ selectedEvent.responsible }}</p><p v-if="selectedEvent.description">{{ selectedEvent.description }}</p><footer><div class="calendar-event-management"><button class="button danger" :disabled="deletingEvent" @click="removeSelectedEvent">Удалить</button><button v-if="selectedEvent.source === 'manual'" class="button" @click="openEditor(selectedEvent); selectedEvent = null">Изменить</button></div><span /><button class="button" @click="downloadCalendar([selectedEvent!], 'slogi-event.ics')">В календарь</button><button class="button primary" @click="openGoogle(selectedEvent!)">Google Calendar</button></footer></section></div>
+  <div v-if="selectedEvent" class="calendar-modal-backdrop" @click.self="selectedEvent = null"><section class="calendar-modal compact" role="dialog" aria-modal="true"><header><h2>{{ selectedEvent.type }}</h2><button class="close-button" @click="selectedEvent = null">×</button></header><h3>{{ selectedEvent.title }}</h3><p>{{ formatDate(selectedEvent.at, true) }}</p><p>Ответственный: {{ selectedEvent.responsible }}</p><p v-if="selectedEvent.description">{{ selectedEvent.description }}</p><footer><div class="calendar-event-management"><button class="button danger" :disabled="deletingEvent" @click="removeSelectedEvent">Удалить</button><button v-if="selectedEvent.source === 'manual'" class="button" @click="openEditor(selectedEvent); selectedEvent = null">Изменить</button><button v-else-if="selectedEvent.projectId" class="button danger" @click="openRejection(selectedEvent.projectId)">Отказ</button></div><span /><button class="button" @click="downloadCalendar([selectedEvent!], 'slogi-event.ics')">В календарь</button><button class="button primary" @click="openGoogle(selectedEvent!)">Google Calendar</button></footer></section></div>
 
   <div v-if="reminderEvent" class="calendar-reminder" role="alertdialog" aria-live="assertive"><div><b>Напоминание</b><span>{{ reminderEvent.type }} · {{ reminderEvent.title }}</span><small>{{ formatDate(reminderEvent.at, true) }}</small></div><button class="button compact" @click="reminderEvent = null">Понятно</button></div>
 </template>

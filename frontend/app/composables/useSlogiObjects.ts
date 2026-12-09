@@ -57,14 +57,6 @@ export function useSlogiObjects() {
     return item
   }
 
-  function removeObject(id: string) {
-    const all = window.SlogiPro.readLocations()
-    const current = all.find((item: any) => String(item?.id) === String(id))
-    if (!current || current.entityType !== 'slogi_center') throw new Error('Этот объект нельзя удалить из данного раздела.')
-    window.SlogiPro.writeLocations(all.filter((item: any) => String(item?.id) !== String(id)), 'slogi-center-remove')
-    refresh()
-  }
-
   if (import.meta.client) {
     const events = ['slogi:runtime-ready', 'slogi:locations-updated', 'slogi:workspace-updated', 'slogi:shared-workspace-ready']
     watch(ready, value => { if (value) refresh() }, { immediate: true })
@@ -75,5 +67,5 @@ export function useSlogiObjects() {
     onBeforeUnmount(() => events.forEach(name => window.removeEventListener(name, refresh)))
   }
 
-  return { objects: readonly(objects), addAddress, removeObject, refresh }
+  return { objects: readonly(objects), addAddress, refresh }
 }

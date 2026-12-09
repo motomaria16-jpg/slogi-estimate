@@ -24,7 +24,14 @@ const legacyScripts = [
   'proposal-document.js'
 ]
 
-const versionedScripts = new Set(['search-space-card.js', 'phase0-services.js', 'work-calendar.js'])
+const versionedScripts = new Set([
+  'search-space-card.js',
+  'phase0-services.js',
+  'work-calendar.js',
+  'proposal-stage.js',
+  'approval-stage.js',
+  'repair-stage.js'
+])
 
 function loadScript(file: string, buildId: string) {
   const version = versionedScripts.has(file) ? `?build=${encodeURIComponent(buildId)}` : ''

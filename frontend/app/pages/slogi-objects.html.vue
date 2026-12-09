@@ -1,7 +1,8 @@
 <script setup lang="ts">
 useHead({ title: 'Текущие объекты СЛОГИ' })
 const { ready } = useSlogiRuntime()
-const { objects, addAddress, removeObject } = useSlogiObjects()
+const { objects, addAddress } = useSlogiObjects()
+const { openRejection } = usePropertyRejection()
 const { show } = useToast()
 const address = ref('')
 const adding = ref(false)
@@ -22,16 +23,6 @@ async function addObject() {
   }
 }
 
-function remove(item: any) {
-  if (!confirm(`Удалить объект СЛОГИ по адресу «${item.address}»?`)) return
-  try {
-    removeObject(item.id)
-    if (selectedId.value === String(item.id)) selectedId.value = ''
-    show('Объект СЛОГИ удалён с карт.')
-  } catch (reason) {
-    show(reason instanceof Error ? reason.message : 'Не удалось удалить объект.', 'error')
-  }
-}
 </script>
 
 <template>
@@ -64,7 +55,7 @@ function remove(item: any) {
               <h2>{{ item.address }}</h2>
               <p>{{ item.clusterName || 'Вне кластеров' }}</p>
             </div>
-            <button v-if="item.entityType === 'slogi_center'" class="button danger compact" type="button" @click.stop="remove(item)">Удалить</button>
+            <button class="button danger compact" type="button" @click.stop="openRejection(String(item.id))">Отказ</button>
           </article>
         </div>
       </div>

@@ -1,15 +1,12 @@
 <script setup lang="ts">
-import { formatDate } from '~/utils/format'
-
 const props = defineProps<{ project: any }>()
-const emit = defineEmits<{ changed: [project: any]; decision: [project: any, status: 'agreed' | 'rejected'] }>()
+const emit = defineEmits<{ changed: [project: any]; agreed: [project: any] }>()
 const { api } = useSlogiRuntime()
 const { show } = useToast()
 const protocolInput = ref<HTMLInputElement | null>(null)
 const leaseInput = ref<HTMLInputElement | null>(null)
 const ownershipInput = ref<HTMLInputElement | null>(null)
 const busy = ref(false)
-const rejection = reactive({ reason: '', comment: '' })
 const progress = reactive({ active: false, fileName: '', percent: 0, fileIndex: 0, fileCount: 0 })
 const selectedOwnershipType = ref('')
 const signedLeaseDate = ref('')
@@ -19,15 +16,7 @@ const documents = computed(() => approval.value.documents || { protocol: {}, sig
 const ownershipProofs = computed(() => Array.isArray(documents.value.ownershipProofs) ? documents.value.ownershipProofs : [])
 const selectedOwnership = computed(() => ownershipProofs.value.find((document: any) => document.attachmentType === selectedOwnershipType.value) || ownershipProofs.value[0] || {})
 const isPending = computed(() => approval.value.status === 'pending')
-const canAgree = computed(() => Boolean(api()?.approval?.canAgree(props.project)) && !busy.value)
-const canReject = computed(() => Boolean(rejection.reason) && (rejection.reason !== 'other' || Boolean(rejection.comment.trim())) && !busy.value)
 const actor = computed(() => api()?.pro?.actor?.() || { id: 'workspace-member', name: 'Специалист' })
-const reasonOptions = [
-  { value: 'rent_rate', label: 'Не сошлись по ставке' },
-  { value: 'rent_holidays', label: 'Не сошлись по арендным каникулам' },
-  { value: 'contract_terms', label: 'Не сошлись по условиям договора' },
-  { value: 'other', label: 'Иная причина' }
-]
 
 watch(ownershipProofs, proofs => {
   if (!proofs.some((document: any) => document.attachmentType === selectedOwnershipType.value)) {
@@ -143,26 +132,8 @@ async function agree() {
     const current = value.phase0.projectRepository.get(props.project.id)
     const saved = value.phase0.projectRepository.mutate(props.project.id, (project: any) => value.approval.agree(project, { actorId: actor.value.id }), current.phase0.revision, 'approval-agreed')
     emit('changed', saved)
-    emit('decision', saved, 'agreed')
+    emit('agreed', saved)
     show('Условия согласованы. Помещение передано на этап «Ремонт».')
-  } catch (reason) { fail(reason) }
-  finally { busy.value = false }
-}
-
-async function reject() {
-  if (!confirm('Зафиксировать отказ и переместить помещение в архив?')) return
-  busy.value = true
-  try {
-    const value = runtime()
-    const current = value.phase0.projectRepository.get(props.project.id)
-    const saved = value.phase0.projectRepository.mutate(props.project.id, (project: any) => value.approval.reject(project, {
-      reason: rejection.reason,
-      comment: rejection.comment,
-      actorId: actor.value.id
-    }), current.phase0.revision, 'approval-rejected')
-    emit('changed', saved)
-    emit('decision', saved, 'rejected')
-    show('Отказ зафиксирован. Помещение перемещено в архив.')
   } catch (reason) { fail(reason) }
   finally { busy.value = false }
 }
@@ -205,13 +176,6 @@ defineExpose({ agree })
       <input ref="leaseInput" hidden type="file" accept=".pdf,.doc,.docx" @change="upload('signedLease', $event)" />
       <input ref="ownershipInput" hidden type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" multiple @change="upload('ownershipProof', $event)" />
       <div v-if="progress.active" class="media-progress approval-progress" aria-live="polite"><div><span>Загрузка: {{ progress.fileName }}</span><span>{{ progress.percent }}%</span></div><progress :value="progress.percent" max="100" /><small>Файл {{ progress.fileIndex }} из {{ progress.fileCount }}</small></div>
-    </section>
-
-    <section class="form-card approval-decision">
-      <div class="card-heading"><h3>Решение об отказе</h3><span v-if="approval.decidedAt" class="badge status">{{ formatDate(approval.decidedAt, true) }}</span></div>
-      <label class="stacked-field"><span>Причина отказа</span><select v-model="rejection.reason"><option value="">Выберите причину</option><option v-for="option in reasonOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label>
-      <label class="stacked-field approval-comment"><span>Комментарий</span><textarea v-model="rejection.comment" rows="5" placeholder="Добавьте пояснение к решению" /></label>
-      <div class="approval-actions"><button class="button danger" type="button" :disabled="!canReject" @click="reject">Не согласовано</button></div>
     </section>
   </div>
 </template>

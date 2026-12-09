@@ -63,7 +63,7 @@
   function approvalOf(project){return normalize(workOf(project).approval);}
   function hasApproval(project){return Boolean(workOf(project).approval);}
   function isApprovalProject(project){
-    if(!project||project.deletedAt)return false;
+    if(!project||project.deletedAt||project.archive)return false;
     const work=workOf(project);
     return hasApproval(project)?approvalOf(project).status==='pending':text(work.proposal&&work.proposal.status)==='sent';
   }
@@ -153,7 +153,7 @@
   }
   function canAgree(project){
     const approval=approvalOf(project),required=requiredDocuments(approval);
-    return approval.status==='pending'&&required.signedLease&&required.ownershipProof;
+    return !project?.archive&&approval.status==='pending'&&required.signedLease&&required.ownershipProof;
   }
   function agree(project,command={},context={}){
     const {next,work}=assertCard(project),approval=normalize(work.approval),required=requiredDocuments(approval),at=text(context.now)||new Date().toISOString();
