@@ -6,8 +6,24 @@ const uid=(p='id')=>p+'-'+Date.now().toString(36)+'-'+Math.random().toString(36)
 const clone=v=>JSON.parse(JSON.stringify(v));
 const parse=(v,f)=>{try{return JSON.parse(v)}catch(_){return f}};
 function emit(name,detail){try{window.dispatchEvent(new CustomEvent(name,{detail}))}catch(_){}}
-function readLocations(){const d=parse(localStorage.getItem(LOCATIONS_KEY)||'[]',[]);return Array.isArray(d)?d:[]}
-function writeLocations(items,reason){const value=Array.isArray(items)?items:[];localStorage.setItem(LOCATIONS_KEY,JSON.stringify(value));emit('slogi:locations-updated',{locations:clone(value),reason:reason||'update'});return value}
+function repairCodec(locations){
+  if(window.SlogiRepairWorkspaceCodec)return window.SlogiRepairWorkspaceCodec;
+  if(locations.some(location=>{
+    const repair=location?.phase0?.spaceCard?.work?.repair;
+    return typeof repair?.estimate==='string'||typeof repair?.documentPack==='string';
+  }))throw new Error('Обновите страницу для работы с документами ремонта.');
+  return null;
+}
+function readLocations(){
+  const parsed=parse(localStorage.getItem(LOCATIONS_KEY)||'[]',[]),locations=Array.isArray(parsed)?parsed:[];
+  return repairCodec(locations)?.unpackLocations(locations)??locations;
+}
+function writeLocations(items,reason){
+  const value=Array.isArray(items)?items:[];
+  localStorage.setItem(LOCATIONS_KEY,JSON.stringify(repairCodec(value)?.packLocations(value)??value));
+  emit('slogi:locations-updated',{locations:clone(value),reason:reason||'update'});
+  return value;
+}
 const defaults=()=>({version:VERSION,organization:{name:'СЛОГИ',workspace:'Управление объектами',currency:'RUB',timezone:'Europe/Moscow'},members:[
 {id:'member-maria',name:'Мария Козлова',position:'Руководитель проекта',role:'Администратор',email:'',status:'active'},
 {id:'member-estimator',name:'Сметчик',position:'Сметное сопровождение',role:'Сметчик',email:'',status:'active'},
@@ -20,8 +36,18 @@ tasks:[],payments:[],approvals:[],documentVersions:[],estimateVersions:[],priceC
 contracts:[],contractors:[],comparisons:[],activity:[],notifications:[],risks:[],comments:[],savedListings:[],
 settings:{statuses:['Новый','В работе','Ожидает информации','На согласовании','Требует решения','Приостановлен','Просрочен','Завершён','Отказ','Архив'],notifications:{deadlines:true,approvals:true,payments:true,budget:true,staleProjects:true},staleDays:7,defaultReserve:10,twoFactor:false,requireChangeReason:true},trash:{projects:[]},updatedAt:now()});
 function normalize(s){const b=defaults(),o=Object.assign({},b,s&&typeof s==='object'?s:{});['members','tasks','payments','approvals','documentVersions','estimateVersions','priceCatalog','templates','contracts','contractors','comparisons','activity','notifications','risks','comments','savedListings'].forEach(k=>{if(!Array.isArray(o[k]))o[k]=[]});o.settings=Object.assign({},b.settings,o.settings||{});o.settings.notifications=Object.assign({},b.settings.notifications,(o.settings||{}).notifications||{});o.organization=Object.assign({},b.organization,o.organization||{});o.trash=Object.assign({projects:[]},o.trash||{});if(!Array.isArray(o.trash.projects))o.trash.projects=[];o.version=VERSION;return o}
-function read(){return normalize(parse(localStorage.getItem(KEY)||'null',null)||defaults())}
-function write(s,reason){const n=normalize(s);n.updatedAt=now();localStorage.setItem(KEY,JSON.stringify(n));emit('slogi:professional-state',{state:clone(n),reason:reason||'update'});return n}
+function read(){
+  const state=normalize(parse(localStorage.getItem(KEY)||'null',null)||defaults());
+  state.trash.projects=repairCodec(state.trash.projects)?.unpackLocations(state.trash.projects)??state.trash.projects;
+  return state;
+}
+function write(s,reason){
+  const n=normalize(s);n.updatedAt=now();
+  const projects=repairCodec(n.trash.projects)?.packLocations(n.trash.projects)??n.trash.projects;
+  localStorage.setItem(KEY,JSON.stringify({...n,trash:{...n.trash,projects}}));
+  emit('slogi:professional-state',{state:clone(n),reason:reason||'update'});
+  return n;
+}
 function actor(){const u=window.SlogiCloud&&window.SlogiCloud.user;return{id:u&&u.id||'shared-workspace-member',name:'Специалист'}}
 function projectName(id){const p=readLocations().find(x=>String(x.id)===String(id));return p?p.address:'Объект'}
 function activity(projectId,type,text,meta){const s=read(),a=actor();s.activity.unshift({id:uid('act'),projectId:projectId||'',type:type||'update',text:String(text||''),actorId:a.id,actorName:a.name,createdAt:now(),meta:meta||{}});s.activity=s.activity.slice(0,500);write(s,'activity')}

@@ -44,8 +44,9 @@ async function readFileAsArrayBuffer(file){
 }
 function textFromXmlNode(node){
   if(!node) return '';
-  return Array.from(node.getElementsByTagName('t')).map(x => x.textContent || '').join('');
+  return Array.from(xmlElements(node, 't')).map(x => x.textContent || '').join('');
 }
+function xmlElements(node, name){ return node.getElementsByTagNameNS('*', name); }
 async function unzipXlsx(arrayBuffer){
   const bytes = new Uint8Array(arrayBuffer);
   const view = new DataView(arrayBuffer);
@@ -125,17 +126,17 @@ async function parseXlsxStandalone(arrayBuffer){
   const wbDoc = xmlDoc(workbookText, 'книгу');
   const relDoc = xmlDoc(relsText, 'связи книги');
   const rels = {};
-  Array.from(relDoc.getElementsByTagName('Relationship')).forEach(r => {
+  Array.from(xmlElements(relDoc, 'Relationship')).forEach(r => {
     rels[r.getAttribute('Id')] = normalizeZipPath('xl', r.getAttribute('Target') || '');
   });
   let shared = [];
   const sharedText = await zip.text('xl/sharedStrings.xml');
   if(sharedText){
     const shDoc = xmlDoc(sharedText, 'общие строки');
-    shared = Array.from(shDoc.getElementsByTagName('si')).map(textFromXmlNode);
+    shared = Array.from(xmlElements(shDoc, 'si')).map(textFromXmlNode);
   }
   const result = {SheetNames:[], Sheets:{}};
-  const sheetNodes = Array.from(wbDoc.getElementsByTagName('sheet'));
+  const sheetNodes = Array.from(xmlElements(wbDoc, 'sheet'));
   for(const sheetNode of sheetNodes){
     const name = sheetNode.getAttribute('name') || 'Лист';
     const rid = sheetNode.getAttribute('r:id') || sheetNode.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
@@ -146,15 +147,15 @@ async function parseXlsxStandalone(arrayBuffer){
     const doc = xmlDoc(sheetText, 'лист «' + name + '»');
     const ws = {};
     let minR=Infinity,minC=Infinity,maxR=0,maxC=0;
-    for(const c of Array.from(doc.getElementsByTagName('c'))){
+    for(const c of Array.from(xmlElements(doc, 'c'))){
       const addr = c.getAttribute('r');
       if(!addr) continue;
       const pos = decodeCellAddress(addr);
       minR=Math.min(minR,pos.r); minC=Math.min(minC,pos.c); maxR=Math.max(maxR,pos.r); maxC=Math.max(maxC,pos.c);
       const t = c.getAttribute('t') || '';
-      const f = c.getElementsByTagName('f')[0];
-      const v = c.getElementsByTagName('v')[0];
-      const is = c.getElementsByTagName('is')[0];
+      const f = xmlElements(c, 'f')[0];
+      const v = xmlElements(c, 'v')[0];
+      const is = xmlElements(c, 'is')[0];
       let value;
       if(t === 's') value = shared[Number(v ? v.textContent : 0)] ?? '';
       else if(t === 'inlineStr') value = textFromXmlNode(is);
@@ -168,9 +169,24 @@ async function parseXlsxStandalone(arrayBuffer){
       if(f) cell.f = f.textContent || '';
       ws[addr] = cell;
     }
-    const dim = doc.getElementsByTagName('dimension')[0];
+    const dim = xmlElements(doc, 'dimension')[0];
     ws['!ref'] = dim && dim.getAttribute('ref') ? dim.getAttribute('ref') : (minR === Infinity ? 'A1' : encodeCell({r:minR,c:minC}) + ':' + encodeCell({r:maxR,c:maxC}));
-    ws['!merges'] = Array.from(doc.getElementsByTagName('mergeCell')).map(node => decodeRange(node.getAttribute('ref') || 'A1'));
+    ws['!merges'] = Array.from(xmlElements(doc, 'mergeCell')).map(node => decodeRange(node.getAttribute('ref') || 'A1'));
+    const hyperlinks = Array.from(xmlElements(doc, 'hyperlink'));
+    if(hyperlinks.length){
+      const fileName = path.split('/').pop();
+      const sheetRels = await zip.text(path.slice(0, -fileName.length) + '_rels/' + fileName + '.rels');
+      if(sheetRels){
+        const targets = new Map(Array.from(xmlElements(xmlDoc(sheetRels, 'связи листа'), 'Relationship'))
+          .filter(rel => rel.getAttribute('TargetMode') === 'External')
+          .map(rel => [rel.getAttribute('Id'), rel.getAttribute('Target')]));
+        for(const link of hyperlinks){
+          const address = link.getAttribute('ref');
+          const target = targets.get(link.getAttribute('r:id'));
+          if(ws[address] && target) ws[address].l = {Target:target};
+        }
+      }
+    }
     result.SheetNames.push(name);
     result.Sheets[name] = ws;
   }

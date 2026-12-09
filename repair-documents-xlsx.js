@@ -126,6 +126,7 @@
       unit: item.unit,
       amount: item.amount,
       link: item.link,
+      notes: item.notes,
       customMade: Boolean(item.customMade)
     }))));
   }
@@ -304,16 +305,24 @@
     return new Blob([bytes], { type: MIME_TYPE });
   }
 
+  function rowAmount(row) {
+    if (finite(row.amount) != null) return row.amount;
+    const price = finite(row.price);
+    const quantity = finite(row.quantity);
+    return price == null || quantity == null ? null : Number((price * quantity).toFixed(2));
+  }
+
   const estimateColumns = Object.freeze([
-    { label: 'Раздел', value: row => row.sectionName || (Array.isArray(row.sections) ? row.sections.join(', ') : row.section || ''), width: 24 },
+    { label: 'Раздел', value: row => (Array.isArray(row.sections) ? row.sections.join(', ') : row.sectionName || row.section || ''), width: 24 },
     { label: 'Подраздел', value: row => row.subsectionName || SUBSECTION_LABELS[row.subsectionKind] || row.subsectionKind || '', width: 18 },
     { label: 'Название', value: 'name', width: 44 },
     { label: 'Цена', value: 'price', type: 'number', width: 15 },
     { label: 'Количество', value: 'quantity', type: 'number', width: 13 },
     { label: 'Ед.', value: row => row.unit || 'шт.', width: 9 },
-    { label: 'Стоимость', value: row => finite(row.amount) == null ? (finite(row.price) || 0) * (finite(row.quantity) || 0) : row.amount, type: 'number', width: 17 },
+    { label: 'Стоимость', value: rowAmount, type: 'number', width: 17 },
     { label: 'Ссылка', value: 'link', width: 42 },
-    { label: 'На заказ', value: row => row.customMade ? 'Да' : 'Нет', width: 12 }
+    { label: 'На заказ', value: row => row.customMade ? 'Да' : 'Нет', width: 12 },
+    { label: 'Примечание', value: 'notes', width: 32 }
   ]);
 
   const documentColumns = Object.freeze({
@@ -321,6 +330,7 @@
     repairRoadmap: [
       { label: 'Дата', value: 'date', width: 15 },
       { label: 'Этап', value: 'name', width: 46 },
+      { label: 'День от начала', value: 'offsetDays', type: 'number', width: 18 },
       { label: 'Статус', value: 'status', width: 18 },
       { label: 'Контрольная точка', value: row => row.controlPoint === false ? 'Нет' : 'Да', width: 20 }
     ],
@@ -331,7 +341,8 @@
       { label: 'Доля, %', value: 'percent', type: 'number', width: 13 },
       { label: 'Сумма', value: 'amount', type: 'number', width: 17 },
       { label: 'Форма оплаты', value: 'paymentForm', width: 24 },
-      { label: 'Статус', value: 'status', width: 17 }
+      { label: 'Статус', value: 'status', width: 17 },
+      { label: 'Этап ДК', value: 'milestoneName', width: 30 }
     ],
     fullEstimate: estimateColumns
   });
@@ -342,6 +353,8 @@
       ['Высота потолков, м', meta.ceilingHeight],
       ['Количество кабинетов', meta.cabinetsCount],
       ['Количество санузлов', meta.restroomsCount],
+      ['Площадь одного санузла, м²', meta.restroomArea],
+      ['Аренда в месяц, ₽', meta.monthlyRent],
       ['Начало ремонта', meta.startDate],
       ['Окончание ремонта', meta.endDate],
       ['Форма оплаты', meta.paymentForm]
@@ -358,18 +371,18 @@
     let meta = {};
     try { meta = resolveDocument(source, 'fullEstimate').meta || {}; } catch (_error) {
       const estimate = resolveEstimate(source) || {};
-      meta = { area: estimate.area, ceilingHeight: estimate.ceilingHeight, cabinetsCount: estimate.cabinetsCount, restroomsCount: estimate.restroomsCount };
+      meta = estimate;
     }
-    const total = rows.reduce((sum, row) => sum + (finite(row.amount) == null ? (finite(row.price) || 0) * (finite(row.quantity) || 0) : finite(row.amount)), 0);
-    const title = text(options.title) || DOCUMENT_TITLES.fullEstimate;
+    const total = rows.reduce((sum, row) => sum + (finite(rowAmount(row)) || 0), 0);
+    const title = text(options.title || source?.title) || DOCUMENT_TITLES.fullEstimate;
     const blob = workbookBlob({ title, sheetName: options.sheetName || 'Полная смета', rows, columns: estimateColumns, info: metadataInfo(meta), total: Number(total.toFixed(2)), totalColumn: 6 });
     return result(blob, suggestedName(title, options));
   }
 
   function exportCustomFurniture(source, options = {}) {
     const rows = orderedFurnitureRows(source);
-    const total = rows.reduce((sum, row) => sum + (finite(row.amount) == null ? (finite(row.price) || 0) * (finite(row.quantity) || 0) : finite(row.amount)), 0);
-    const title = text(options.title) || DOCUMENT_TITLES.customOrders;
+    const total = rows.reduce((sum, row) => sum + (finite(rowAmount(row)) || 0), 0);
+    const title = text(options.title || source?.title) || DOCUMENT_TITLES.customOrders;
     const blob = workbookBlob({ title, sheetName: options.sheetName || 'Заказная мебель', rows, columns: estimateColumns, total: Number(total.toFixed(2)), totalColumn: 6 });
     return result(blob, suggestedName(title, options));
   }

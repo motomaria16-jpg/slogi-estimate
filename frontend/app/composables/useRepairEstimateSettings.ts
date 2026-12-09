@@ -9,6 +9,7 @@ export function useRepairEstimateSettings() {
   const draft = ref<any>(null)
   const loaded = ref(false)
   const saving = ref(false)
+  const importing = ref(false)
   const exporting = ref<RepairEstimateExportKind | ''>('')
   const conflict = ref('')
   const validationError = ref('')
@@ -26,12 +27,15 @@ export function useRepairEstimateSettings() {
   }
 
   function contentSignature(value: any) {
-    const normalized = normalize(value)
-    return JSON.stringify({ schemaVersion: normalized.schemaVersion, sections: normalized.sections })
+    return draftSignature(normalize(value))
   }
 
   function draftSignature(value: any) {
-    return JSON.stringify({ schemaVersion: value?.schemaVersion, sections: value?.sections || [] })
+    return JSON.stringify({
+      schemaVersion: value?.schemaVersion,
+      catalogVersion: value?.catalogVersion || '',
+      sections: value?.sections || []
+    })
   }
 
   function isValidHttpUrl(value: unknown) {
@@ -127,7 +131,7 @@ export function useRepairEstimateSettings() {
     show('Изменения отменены.')
   }
 
-  function save() {
+  function persist(showSuccess: boolean) {
     if (saving.value || !draft.value) return false
     saving.value = true
     conflict.value = ''
@@ -160,13 +164,58 @@ export function useRepairEstimateSettings() {
       draft.value = cloneValue(value.repairEstimate.normalizeSettings(persisted))
       baseSignature.value = contentSignature(persisted)
       baseDraftSignature.value = draftSignature(draft.value)
-      show('Шаблон сметы сохранён.')
+      if (showSuccess) show('Шаблон сметы сохранён.')
       return true
     } catch (reason) {
       show(reason instanceof Error ? reason.message : 'Не удалось сохранить шаблон сметы.', 'error')
       return false
     } finally {
       saving.value = false
+    }
+  }
+
+  function save() {
+    return persist(true)
+  }
+
+  async function importExcel(file: File) {
+    if (importing.value || saving.value || !draft.value) return
+    importing.value = true
+    try {
+      const { repairEstimateCatalog, repairEstimate, cloud, pro } = runtime()
+      if (!repairEstimateCatalog?.importWorkbook) throw new Error('Модуль загрузки Excel недоступен.')
+      const catalog = await repairEstimateCatalog.importWorkbook(file)
+      const merged = repairEstimate.importCatalog(draft.value, catalog)
+      const alreadyImported = draftSignature(merged) === draftSignature(draft.value)
+      if (alreadyImported && dirty.value) {
+        show('Этот шаблон Excel уже загружен. Сохраните изменения кнопкой «Сохранить».')
+        return
+      }
+      if (!alreadyImported) {
+        draft.value = merged
+        if (!persist(false)) return
+      }
+
+      if (cloud?.ready && cloud.sync) {
+        const signature = baseSignature.value
+        let synced = false
+        try { synced = await cloud.sync() } catch (_error) {}
+        if (!synced) {
+          const current = pro.read()?.settings?.repairEstimateTemplate
+          if (contentSignature(current) !== signature) {
+            load()
+            show('Шаблон изменился во время загрузки. Выберите файл повторно.', 'error')
+          } else {
+            show('Шаблон загружен на этом устройстве. Синхронизация пока не подтверждена.', 'error')
+          }
+          return
+        }
+      }
+      show(alreadyImported ? 'Этот шаблон Excel уже загружен.' : 'Типовые позиции загружены в шаблон сметы.')
+    } catch (reason) {
+      show(reason instanceof Error ? reason.message : 'Не удалось загрузить шаблон Excel.', 'error')
+    } finally {
+      importing.value = false
     }
   }
 
@@ -189,8 +238,7 @@ export function useRepairEstimateSettings() {
           items: subsection.items.map((item: any, index: number) => ({
             ...cloneValue(item),
             id: `${section.id}${suffix}-${subsection.kind}-${item.id || index + 1}`,
-            templateItemId: item.id,
-            quantity: Number(item.quantity) > 0 ? Number(item.quantity) : 1
+            templateItemId: item.id
           }))
         }))
       }
@@ -230,6 +278,16 @@ export function useRepairEstimateSettings() {
     }
   }
 
+  function refreshFromWorkspace() {
+    if (!ready.value || saving.value || dirty.value) return
+    const value = runtime()
+    const source = value.pro.read()?.settings?.repairEstimateTemplate
+    if (!loaded.value || contentSignature(source) !== baseSignature.value) load()
+  }
+
+  const workspaceEvents = ['storage', 'slogi:professional-state', 'slogi:workspace-updated', 'slogi:shared-workspace-ready']
+  onMounted(() => workspaceEvents.forEach(event => window.addEventListener(event, refreshFromWorkspace)))
+  onUnmounted(() => workspaceEvents.forEach(event => window.removeEventListener(event, refreshFromWorkspace)))
   watch(ready, value => { if (value && !loaded.value) load() }, { immediate: true })
   watch(draft, () => { if (validationError.value) validationError.value = '' }, { deep: true })
 
@@ -238,6 +296,7 @@ export function useRepairEstimateSettings() {
     loaded,
     dirty,
     saving,
+    importing,
     exporting,
     conflict,
     validationError,
@@ -252,6 +311,7 @@ export function useRepairEstimateSettings() {
     removeSubsection,
     addItem,
     removeItem,
+    importExcel,
     exportExcel
   }
 }

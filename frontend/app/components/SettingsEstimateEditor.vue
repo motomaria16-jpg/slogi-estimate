@@ -10,16 +10,22 @@ const scopes = [
   { value: 'cabinet', label: 'Для каждого кабинета' },
   { value: 'restroom', label: 'Для каждого санузла' }
 ]
+const quantityRules = [
+  { value: '', label: 'Вручную' },
+  { value: 'area', label: 'По площади помещения' },
+  { value: 'restroomArea', label: 'По площади санузла' },
+  { value: 'areaMinusRestroom', label: 'По площади без санузлов' }
+]
 
 const {
   draft,
   loaded,
   dirty,
   saving,
+  importing,
   exporting,
   conflict,
   validationError,
-  exporterAvailable,
   exportHint,
   save,
   reset,
@@ -29,9 +35,11 @@ const {
   removeSubsection,
   addItem,
   removeItem,
+  importExcel,
   exportExcel
 } = useRepairEstimateSettings()
 const { show } = useToast()
+const workbookInput = ref<HTMLInputElement | null>(null)
 const newSection = reactive({ name: '', scope: 'fixed' as 'fixed' | 'cabinet' | 'restroom' })
 const newSubsections = reactive<Record<string, string>>({})
 const newItems = reactive<Record<string, { name: string; price: number | string; link: string; customMade: boolean }>>({})
@@ -114,6 +122,13 @@ function deleteItem(section: any, subsection: any, item: any) {
     show(reason instanceof Error ? reason.message : 'Не удалось удалить трату.', 'error')
   }
 }
+
+async function selectWorkbook(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) await importExcel(file)
+}
 </script>
 
 <template>
@@ -122,6 +137,20 @@ function deleteItem(section: any, subsection: any, item: any) {
     <section class="settings-intro">
       <h2>Шаблон сметы ремонта</h2>
       <div class="settings-export-actions">
+        <input
+          ref="workbookInput"
+          type="file"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          aria-label="Шаблон сметы Excel"
+          hidden
+          @change="selectWorkbook"
+        />
+        <button
+          class="button"
+          type="button"
+          :disabled="saving || importing"
+          @click="workbookInput?.click()"
+        >{{ importing ? 'Загружаем шаблон…' : 'Загрузить шаблон Excel' }}</button>
         <button
           class="button"
           type="button"
@@ -204,6 +233,41 @@ function deleteItem(section: any, subsection: any, item: any) {
                 <span>На заказ</span>
               </label>
               <button class="button danger compact" type="button" @click="deleteItem(section, subsection, item)">Удалить</button>
+              <details class="estimate-item-parameters">
+                <summary>Параметры позиции</summary>
+                <div>
+                  <label>
+                    <span>Расчёт количества</span>
+                    <select :value="item.quantityRule ?? ''" @change="item.quantityRule = ($event.target as HTMLSelectElement).value">
+                      <option v-for="rule in quantityRules" :key="rule.value" :value="rule.value">{{ rule.label }}</option>
+                      <option v-if="item.quantityRule === 'monthlyRent'" value="monthlyRent">По арендной плате</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>{{ item.quantityRule ? 'Коэффициент' : 'Количество' }}</span>
+                    <input v-model.number="item.quantity" type="number" min="0" step="any" inputmode="decimal" />
+                  </label>
+                  <label>
+                    <span>Единица</span>
+                    <input v-model="item.unit" type="text" />
+                  </label>
+                  <label>
+                    <span>Примечание</span>
+                    <input v-model="item.notes" type="text" />
+                  </label>
+                  <label>
+                    <span>Расчёт цены</span>
+                    <select :value="item.priceRule ?? ''" @change="item.priceRule = ($event.target as HTMLSelectElement).value">
+                      <option value="">Вручную</option>
+                      <option value="monthlyRent">По арендной плате</option>
+                    </select>
+                  </label>
+                  <label class="estimate-custom-check">
+                    <input :checked="item.procurement !== false" type="checkbox" @change="item.procurement = ($event.target as HTMLInputElement).checked" />
+                    <span>В спецификацию закупок</span>
+                  </label>
+                </div>
+              </details>
             </div>
           </div>
           <form class="estimate-new-item" @submit.prevent="createItem(section, subsection)">
@@ -273,6 +337,9 @@ input:focus, select:focus { outline: 2px solid rgba(78, 128, 121, .22); border-c
 .estimate-items { display: grid; gap: 5px; padding: 5px 0; }
 .estimate-item-grid, .estimate-new-item { display: grid; grid-template-columns: minmax(160px, 1.6fr) minmax(105px, .65fr) minmax(180px, 1.5fr) minmax(100px, auto) auto; align-items: end; gap: 6px; min-width: 0; }
 .estimate-item-grid { padding-bottom: 5px; border-bottom: 1px solid #eee5dc; }
+.estimate-item-parameters { grid-column: 1 / -1; min-width: 0; color: var(--muted); font-size: 13px; }
+.estimate-item-parameters summary { cursor: pointer; width: fit-content; color: #285b55; }
+.estimate-item-parameters > div { display: grid; grid-template-columns: minmax(145px, 1fr) repeat(2, minmax(85px, .7fr)) minmax(115px, 1.5fr) minmax(145px, 1fr) auto; align-items: end; gap: 6px; margin-top: 6px; }
 .estimate-custom-check { display: flex; align-items: center; align-self: center; gap: 6px; min-height: 38px; color: var(--ink); white-space: nowrap; }
 .estimate-custom-check input { width: 18px; min-height: 18px; margin: 0; padding: 0; }
 .estimate-new-item { margin-top: 6px; padding: 7px; border-radius: 9px; background: #f5f8f6; }
@@ -285,6 +352,7 @@ input:focus, select:focus { outline: 2px solid rgba(78, 128, 121, .22); border-c
   .settings-intro { flex-direction: column; }
   .settings-export-actions { justify-content: flex-start; min-width: 0; }
   .estimate-item-grid, .estimate-new-item { grid-template-columns: minmax(180px, 1.4fr) minmax(110px, .6fr) minmax(180px, 1.2fr); }
+  .estimate-item-parameters > div { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .estimate-custom-check, .estimate-item-grid > .button, .estimate-new-item > .button { justify-self: start; }
   .settings-save-bar { right: 20px; left: 274px; }
 }
@@ -302,6 +370,8 @@ input:focus, select:focus { outline: 2px solid rgba(78, 128, 121, .22); border-c
   .estimate-subsections { gap: 6px; padding: 6px; }
   .estimate-subsection > header { align-items: flex-start; }
   .estimate-item-grid, .estimate-new-item { grid-template-columns: 1fr; }
+  .estimate-item-parameters > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .estimate-item-parameters > div > :nth-child(n+3) { grid-column: 1 / -1; }
   .settings-add-subsection { align-items: stretch; flex-direction: column; }
   .settings-save-bar { right: 8px; bottom: 8px; left: 8px; align-items: stretch; flex-direction: column; }
   .settings-save-bar > div, .settings-save-bar .button { width: 100%; }

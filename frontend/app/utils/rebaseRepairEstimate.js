@@ -19,7 +19,7 @@ function matchingIndex(items, generated, matchers) {
   return items.findIndex(current => matchers.some(matcher => matcher(current, generated)))
 }
 
-const templateFields = ['name', 'price', 'quantity', 'unit', 'link', 'customMade']
+const templateFields = ['name', 'price', 'quantity', 'unit', 'link', 'customMade', 'notes', 'procurement', 'quantityRule', 'quantityFactor', 'priceRule']
 
 function sameValue(left, right) {
   return JSON.stringify(left) === JSON.stringify(right)
@@ -44,7 +44,12 @@ function mergeMatchedItem(generated, current) {
 
   const merged = { ...current, ...generated }
   for (const field of templateFields) {
-    if (!sameValue(current?.[field], previousTemplate[field])) merged[field] = current[field]
+    const explicit = (field === 'quantity' && current.quantityOverride) || (field === 'price' && current.priceOverride)
+    if (explicit || !sameValue(current[field], previousTemplate[field])) {
+      merged[field] = current[field]
+    } else if (!(field in generated)) {
+      delete merged[field]
+    }
   }
   merged.id = generated.id
   if (generated.templateItemId) merged.templateItemId = generated.templateItemId
@@ -80,11 +85,11 @@ function mergeSubsections(generatedSection, currentSection) {
     ...list(currentSection?.archivedSubsections)
   ]
   const used = new Set()
-  const subsections = list(generatedSection?.subsections).map(generated => {
+  const removed = new Set(list(currentSection?.removedTemplateSubsectionIds))
+  const subsections = list(generatedSection?.subsections).filter(generated => !removed.has(generated.templateSubsectionId)).map(generated => {
     const index = matchingIndex(candidates, generated, [
       (current, next) => Boolean(current?.id && next?.id && current.id === next.id),
-      (current, next) => Boolean(current?.templateSubsectionId && next?.templateSubsectionId && current.templateSubsectionId === next.templateSubsectionId),
-      (current, next) => Boolean(current?.kind && next?.kind && current.kind === next.kind)
+      (current, next) => Boolean(current?.templateSubsectionId && next?.templateSubsectionId && current.templateSubsectionId === next.templateSubsectionId)
     ])
     const current = index >= 0 ? candidates[index] : null
     if (index >= 0) used.add(index)
@@ -92,17 +97,22 @@ function mergeSubsections(generatedSection, currentSection) {
     const merged = {
       ...(current || {}),
       ...generated,
+      name: mergedName(generated, current),
       ...mergedItems
     }
     if (!Object.prototype.hasOwnProperty.call(mergedItems, 'archivedItems')) delete merged.archivedItems
     return merged
   })
 
-  const archivedSubsections = candidates
-    .filter((_, index) => !used.has(index))
-    .map(subsection => ({ ...subsection }))
+  const rest = candidates.filter((_, index) => !used.has(index))
+  subsections.push(...rest.filter(subsection => !subsection.templateSubsectionId))
+  const archivedSubsections = rest.filter(subsection => subsection.templateSubsectionId)
 
-  return archivedSubsections.length ? { subsections, archivedSubsections } : { subsections }
+  return { subsections, archivedSubsections: archivedSubsections.length ? archivedSubsections : undefined }
+}
+
+function mergedName(generated, current) {
+  return current?.name && current.templateName && current.name !== current.templateName ? current.name : generated.name
 }
 
 function sectionMatches(current, generated) {
@@ -131,7 +141,8 @@ export function rebaseRepairEstimate(generatedEstimate, currentEstimate) {
     ...list(currentEstimate.archivedSections)
   ])
   const used = new Set()
-  const sections = list(generatedEstimate.sections).map(generated => {
+  const removed = new Set(list(currentEstimate.removedTemplateSectionIds))
+  const sections = list(generatedEstimate.sections).filter(generated => !removed.has(generated.id)).map(generated => {
     const index = candidates.findIndex(current => sectionMatches(current, generated))
     const current = index >= 0 ? candidates[index] : null
     if (index >= 0) used.add(index)
@@ -139,13 +150,14 @@ export function rebaseRepairEstimate(generatedEstimate, currentEstimate) {
     return {
       ...(current || {}),
       ...generated,
+      name: mergedName(generated, current),
       ...merged
     }
   })
 
-  const archivedSections = candidates
-    .filter((_, index) => !used.has(index))
-    .map(section => ({ ...section }))
+  const rest = candidates.filter((_, index) => !used.has(index))
+  sections.push(...rest.filter(section => !section.templateSectionId))
+  const archivedSections = rest.filter(section => section.templateSectionId)
 
   const result = {
     ...currentEstimate,

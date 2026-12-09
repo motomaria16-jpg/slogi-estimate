@@ -15,6 +15,8 @@
     work:'Работа'
   });
   const SECTION_SCOPES=Object.freeze(['fixed','cabinet','restroom']);
+  const QUANTITY_RULES=Object.freeze(['area','restroomArea','areaMinusRestroom','monthlyRent']);
+  const METRIC_FIELDS=Object.freeze(['area','ceilingHeight','restroomArea','monthlyRent']);
   const DOCUMENT_KINDS=Object.freeze([
     'customOrders',
     'repairRoadmap',
@@ -31,6 +33,7 @@
   });
   const clone=value=>value==null?value:JSON.parse(JSON.stringify(value));
   const text=value=>String(value==null?'':value).trim();
+  const has=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 
   function number(value){
     if(value==null||text(value)==='')return null;
@@ -77,7 +80,10 @@
   function dateOnly(value){
     const raw=text(value);
     if(!raw)return'';
-    if(/^\d{4}-\d{2}-\d{2}$/.test(raw))return raw;
+    if(/^\d{4}-\d{2}-\d{2}$/.test(raw)){
+      const date=new Date(`${raw}T12:00:00Z`);
+      return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===raw?raw:'';
+    }
     const parsed=new Date(raw);
     return Number.isNaN(parsed.getTime())?'':parsed.toISOString().slice(0,10);
   }
@@ -113,15 +119,20 @@
   }
   function normalizeTemplateItem(source={},kind='',fallbackId='item-1'){
     const input=source&&typeof source==='object'?source:{};
-    return Object.assign({},clone(input),{
+    const item=Object.assign({},clone(input),{
       id:text(input.id)||fallbackId,
       name:text(input.name),
-      price:nonNegative(input.price),
+      price:nonNegative(input.price,null),
       link:safeUrl(input.link||input.url),
-      quantity:nonNegative(input.quantity,1),
+      quantity:nonNegative(input.quantity,has(input,'quantity')?null:1),
       unit:text(input.unit)||'шт.',
       customMade:kind==='furniture'&&Boolean(input.customMade!=null?input.customMade:input.madeToOrder)
     });
+    if(has(input,'notes'))item.notes=text(input.notes);
+    if(has(input,'procurement'))item.procurement=input.procurement!==false;
+    if(has(input,'quantityRule'))item.quantityRule=QUANTITY_RULES.includes(input.quantityRule)?input.quantityRule:'';
+    if(has(input,'priceRule'))item.priceRule=input.priceRule==='monthlyRent'?'monthlyRent':'';
+    return item;
   }
   function normalizeSubsection(source={},sectionId='',fallbackKind=''){
     const input=source&&typeof source==='object'?source:{};
@@ -159,7 +170,41 @@
   }
   function settingsSignature(source){
     const settings=normalizeSettings(source);
-    return JSON.stringify({schemaVersion:settings.schemaVersion,sections:settings.sections});
+    const serialized=JSON.stringify({schemaVersion:settings.schemaVersion,catalogVersion:text(settings.catalogVersion),sections:settings.sections});
+    return `v2-${hashString(serialized,2166136261)}-${hashString(serialized,3335557771)}-${serialized.length}`;
+  }
+  function importCatalog(source,catalog={}){
+    const settings=normalizeSettings(source),version=text(catalog.catalogVersion);
+    if(!version||!Array.isArray(catalog.sections)||!catalog.sections.length)throw new Error('В таблице не найден шаблон сметы.');
+    if(text(settings.catalogVersion)===version)return settings;
+    const knownIds=new Set(Array.isArray(settings.importedCatalogIds)?settings.importedCatalogIds:[]);
+    const nextIds=new Set(knownIds);
+    for(const imported of normalizeSettings(catalog).sections){
+      const sectionKey=JSON.stringify([imported.id]);
+      nextIds.add(sectionKey);
+      let section=settings.sections.find(item=>item.id===imported.id);
+      if(!section&&!knownIds.has(sectionKey)){
+        section=Object.assign({},imported,{subsections:[]});
+        settings.sections.push(section);
+      }
+      for(const sourceSubsection of imported.subsections){
+        const subsectionKey=JSON.stringify([imported.id,sourceSubsection.kind]);
+        nextIds.add(subsectionKey);
+        let subsection=section&&section.subsections.find(item=>item.kind===sourceSubsection.kind);
+        if(section&&!subsection&&!knownIds.has(subsectionKey)){
+          subsection=Object.assign({},sourceSubsection,{items:[]});
+          section.subsections.push(subsection);
+        }
+        for(const row of sourceSubsection.items){
+          const itemKey=JSON.stringify([imported.id,sourceSubsection.kind,row.id]);
+          nextIds.add(itemKey);
+          if(subsection&&!knownIds.has(itemKey)&&!subsection.items.some(item=>item.id===row.id))subsection.items.push(row);
+        }
+      }
+    }
+    settings.catalogVersion=version;
+    settings.importedCatalogIds=Array.from(nextIds);
+    return normalizeSettings(settings);
   }
   function stampSettings(settings,command,context){
     settings.updatedAt=text(context&&context.now)||new Date().toISOString();
@@ -248,9 +293,12 @@
   }
   function metricsOf(project){
     const card=project&&project.phase0&&project.phase0.spaceCard||{},technical=card.technical&&typeof card.technical==='object'?card.technical:{};
-    const area=number(card.area!=null?card.area:(project&&project.area));
-    const ceilingHeight=number(card.ceilingHeight!=null?card.ceilingHeight:(technical.ceilingHeight!=null?technical.ceilingHeight:(project&&project.ceilingHeight)));
-    return{area:area==null?null:nonNegative(area),ceilingHeight:ceilingHeight==null?null:nonNegative(ceilingHeight)};
+    return{
+      area:nonNegative(card.area??project?.area,null),
+      ceilingHeight:nonNegative(card.ceilingHeight??technical.ceilingHeight??project?.ceilingHeight,null),
+      restroomArea:nonNegative(card.restroomArea??technical.restroomArea,null),
+      monthlyRent:nonNegative(card.rentMonthly??project?.rentMonthly??project?.phase0?.rent?.amount,null)
+    };
   }
   function assertProject(project){
     const next=clone(project),card=next&&next.phase0&&next.phase0.spaceCard;
@@ -272,13 +320,25 @@
     return section.name.includes('{n}')?section.name.replace(/\{n\}/g,String(index)):`${section.name} ${index}`;
   }
   function templateItemSnapshot(item){
-    return{name:item.name,price:item.price,quantity:item.quantity,unit:item.unit,link:item.link,customMade:Boolean(item.customMade)};
+    const snapshot={name:item.name,price:item.price,quantity:item.quantity,unit:item.unit,link:item.link,customMade:Boolean(item.customMade)};
+    for(const field of ['notes','procurement','quantityRule','quantityFactor','priceRule'])if(has(item,field))snapshot[field]=item[field];
+    return snapshot;
   }
-  function estimateSections(settings,cabinetsCount,restroomsCount){
+  function calculatedQuantity(rule,factor,metrics){
+    if(!QUANTITY_RULES.includes(rule))return factor;
+    const restroomArea=metrics.restroomsCount===0?0:metrics.restroomArea;
+    const base=rule==='areaMinusRestroom'
+      ?(metrics.area==null||restroomArea==null?null:Math.max(0,metrics.area-restroomArea*metrics.restroomsCount))
+      :metrics[rule];
+    return base==null||factor==null?null:nonNegative(base*factor,null);
+  }
+  function estimateSections(settings,cabinetsCount,restroomsCount,metrics){
     const result=[];
+    const bases=Object.assign({},metrics,{restroomsCount});
     settings.sections.forEach(section=>{
       const repetitions=section.scope==='cabinet'?cabinetsCount:(section.scope==='restroom'?restroomsCount:1);
       for(let index=1;index<=repetitions;index+=1){
+        if(section.scope!=='fixed'&&count(section.roomIndex)&&index!==count(section.roomIndex))continue;
         const instanceId=section.scope==='fixed'?section.id:`${section.id}-${index}`;
         result.push({
           id:instanceId,
@@ -286,16 +346,23 @@
           scope:section.scope,
           index:section.scope==='fixed'?null:index,
           name:instanceName(section,index),
+          templateName:instanceName(section,index),
           subsections:section.subsections.map(subsection=>({
             id:`${instanceId}-${subsection.kind}`,
             templateSubsectionId:subsection.id,
             kind:subsection.kind,
             name:subsection.name,
-            items:subsection.items.map((item,itemIndex)=>{
+            templateName:subsection.name,
+            items:subsection.items.filter(item=>!count(item.roomIndex)||index===count(item.roomIndex)).map((item,itemIndex)=>{
               const materialized=normalizeTemplateItem(Object.assign({},item,{
                 id:`${instanceId}-${subsection.kind}-${item.id||itemIndex+1}`,
                 templateItemId:item.id
               }),subsection.kind,`${instanceId}-${subsection.kind}-item-${itemIndex+1}`);
+              if(QUANTITY_RULES.includes(item.quantityRule)){
+                materialized.quantityFactor=item.quantity;
+                materialized.quantity=calculatedQuantity(item.quantityRule,item.quantity,bases);
+              }
+              if(item.priceRule==='monthlyRent')materialized.price=bases.monthlyRent;
               materialized.templateSnapshot=templateItemSnapshot(materialized);
               return materialized;
             })
@@ -333,6 +400,8 @@
       restroomsCount:count(input.restroomsCount),
       area:number(input.area),
       ceilingHeight:number(input.ceilingHeight),
+      restroomArea:number(input.restroomArea),
+      monthlyRent:number(input.monthlyRent),
       sections,
       generatedAt:text(input.generatedAt)||null,
       generatedById:text(input.generatedById)||null,
@@ -354,8 +423,8 @@
       const subsections=section.subsections.map(subsection=>{
         let subsectionTotal=0;
         const items=subsection.items.map(item=>{
-          const amount=Number((nonNegative(item.price)*nonNegative(item.quantity,1)).toFixed(2));
-          subsectionTotal+=amount;
+          const amount=item.price==null||item.quantity==null?null:Number((item.price*item.quantity).toFixed(2));
+          subsectionTotal+=amount||0;
           return Object.assign({},clone(item),{amount});
         });
         subsectionTotal=Number(subsectionTotal.toFixed(2));
@@ -375,11 +444,12 @@
   }
   function generateEstimate(project,settingsSource,command={},context={}){
     const settings=normalizeSettings(settingsSource),state=assertDocumentsEditable(assertProject(project)),metrics=metricsOf(project),at=text(context.now)||new Date().toISOString();
+    for(const field of METRIC_FIELDS)if(has(command,field))metrics[field]=nonNegative(command[field],null);
     const cabinetsCount=count(command.cabinetsCount),restroomsCount=count(command.restroomsCount);
     state.repair.estimate=normalizeEstimate({
       status:'draft',cabinetsCount,restroomsCount,
-      area:metrics.area,ceilingHeight:metrics.ceilingHeight,
-      sections:estimateSections(settings,cabinetsCount,restroomsCount),
+      ...metrics,
+      sections:estimateSections(settings,cabinetsCount,restroomsCount,metrics),
       templateSignature:settingsSignature(settings),templateUpdatedAt:settings.updatedAt,
       generatedAt:at,generatedById:text(command.actorId)||null,updatedAt:at,updatedById:text(command.actorId)||null
     });
@@ -388,8 +458,26 @@
     return state.next;
   }
   function estimateLocation(project,command){
-    const state=assertDocumentsEditable(assertProject(project)),estimate=normalizeEstimate(state.repair.estimate||{}),section=findSection(estimate,command.sectionId),subsection=findSubsection(section,command.subsectionId||command.kind);
-    return Object.assign(state,{estimate,section,subsection});
+    const state=estimateSectionLocation(project,command),subsection=findSubsection(state.section,command.subsectionId||command.kind);
+    return Object.assign(state,{subsection});
+  }
+  function estimateState(project){
+    const state=assertDocumentsEditable(assertProject(project));
+    const estimate=normalizeEstimate(state.repair.estimate||{});
+    if(!estimate.generatedAt)throw new Error('Сначала сформируйте смету.');
+    return Object.assign(state,{estimate});
+  }
+  function estimateSectionLocation(project,command){
+    const state=estimateState(project),section=findSection(state.estimate,command.sectionId);
+    return Object.assign(state,{section});
+  }
+  function requiredName(value,message){
+    const name=text(value);
+    if(!name)throw new Error(message);
+    return name;
+  }
+  function appendRemoved(source,key,id){
+    source[key]=Array.from(new Set((Array.isArray(source[key])?source[key]:[]).concat([id])));
   }
   function saveEstimateMutation(state,command,context){
     const at=text(context&&context.now)||new Date().toISOString();
@@ -398,20 +486,60 @@
     return state.next;
   }
   function updateEstimate(project,command={},context={}){
-    const state=assertDocumentsEditable(assertProject(project)),estimate=normalizeEstimate(state.repair.estimate||{});
-    if(!estimate.generatedAt)throw new Error('Сначала сформируйте смету.');
+    const state=estimateState(project),estimate=state.estimate;
     const patch=command.patch&&typeof command.patch==='object'?command.patch:command;
     if(Object.prototype.hasOwnProperty.call(patch,'cabinetsCount'))estimate.cabinetsCount=count(patch.cabinetsCount);
     if(Object.prototype.hasOwnProperty.call(patch,'restroomsCount'))estimate.restroomsCount=count(patch.restroomsCount);
-    if(Object.prototype.hasOwnProperty.call(patch,'area'))estimate.area=number(patch.area);
-    if(Object.prototype.hasOwnProperty.call(patch,'ceilingHeight'))estimate.ceilingHeight=number(patch.ceilingHeight);
-    return saveEstimateMutation(Object.assign(state,{estimate}),command,context);
+    for(const field of METRIC_FIELDS)if(has(patch,field))estimate[field]=nonNegative(patch[field],null);
+    return saveEstimateMutation(state,command,context);
+  }
+  function addEstimateSection(project,command={},context={}){
+    const state=estimateState(project),name=requiredName(command.name,'Укажите название раздела.');
+    const id=persistentId(state.estimate.sections,'estimate-section');
+    const kinds=Array.isArray(command.kinds)?command.kinds:SUBSECTION_KINDS;
+    const section=normalizeSection({id,name,subsections:defaultSubsections(id).filter(item=>kinds.includes(item.kind))});
+    state.estimate.sections.push(section);
+    return saveEstimateMutation(state,command,context);
+  }
+  function updateEstimateSection(project,command={},context={}){
+    const state=estimateSectionLocation(project,command),patch=command.patch||command;
+    state.section.name=requiredName(patch.name,'Укажите название раздела.');
+    return saveEstimateMutation(state,command,context);
+  }
+  function removeEstimateSection(project,command={},context={}){
+    const state=estimateSectionLocation(project,command);
+    if(state.section.templateSectionId)appendRemoved(state.estimate,'removedTemplateSectionIds',state.section.id);
+    state.estimate.sections=state.estimate.sections.filter(item=>item.id!==state.section.id);
+    return saveEstimateMutation(state,command,context);
+  }
+  function addEstimateSubsection(project,command={},context={}){
+    const state=estimateSectionLocation(project,command),kind=subsectionKind(command.kind);
+    if(!kind)throw new Error('Выберите подраздел: мебель, оснащение, отделка или работа.');
+    if(state.section.subsections.some(item=>item.kind===kind))throw new Error('Такой подраздел уже добавлен.');
+    const id=persistentId(state.section.subsections,`${state.section.id}-${kind}`);
+    state.section.subsections.push(normalizeSubsection({id,kind,name:command.name},state.section.id));
+    return saveEstimateMutation(state,command,context);
+  }
+  function updateEstimateSubsection(project,command={},context={}){
+    const state=estimateLocation(project,command),patch=command.patch||command;
+    state.subsection.name=requiredName(patch.name,'Укажите название подраздела.');
+    return saveEstimateMutation(state,command,context);
+  }
+  function removeEstimateSubsection(project,command={},context={}){
+    const state=estimateLocation(project,command);
+    if(state.subsection.templateSubsectionId)appendRemoved(state.section,'removedTemplateSubsectionIds',state.subsection.templateSubsectionId);
+    state.section.subsections=state.section.subsections.filter(item=>item.id!==state.subsection.id);
+    return saveEstimateMutation(state,command,context);
   }
   function addEstimateRow(project,command={},context={}){
     const state=estimateLocation(project,command),row=command.row&&typeof command.row==='object'?command.row:command;
     if(!text(row.name))throw new Error('Укажите название траты.');
-    const id=text(row.id)||nextId(state.subsection.items,`${state.subsection.id}-item`);
-    state.subsection.items.push(normalizeEstimateItem(Object.assign({},row,{id}),state.subsection.kind,id));
+    const id=text(row.id)||persistentId(state.subsection.items,`${state.subsection.id}-item`);
+    if(state.subsection.items.some(item=>item.id===id))throw new Error('Строка с таким идентификатором уже существует.');
+    const item=normalizeEstimateItem(Object.assign({},row,{id}),state.subsection.kind,id);
+    applyQuantityEdit(item,row,state.estimate);
+    applyPriceEdit(item,row,state.estimate);
+    state.subsection.items.push(item);
     return saveEstimateMutation(state,command,context);
   }
   function updateEstimateRow(project,command={},context={}){
@@ -420,22 +548,65 @@
     const patch=command.patch&&typeof command.patch==='object'?command.patch:command;
     const row=normalizeEstimateItem(Object.assign({},state.subsection.items[index],clone(patch),{id:state.subsection.items[index].id}),state.subsection.kind,state.subsection.items[index].id);
     if(!row.name)throw new Error('Укажите название траты.');
+    applyQuantityEdit(row,patch,state.estimate);
+    applyPriceEdit(row,patch,state.estimate);
     state.subsection.items[index]=row;
     return saveEstimateMutation(state,command,context);
+  }
+  function applyQuantityEdit(row,patch,estimate){
+    if(has(patch,'quantityRule'))row.quantityRule=QUANTITY_RULES.includes(patch.quantityRule)?patch.quantityRule:'';
+    if(has(patch,'quantityFactor'))row.quantityFactor=nonNegative(patch.quantityFactor,null);
+    if(has(patch,'quantity')){
+      row.quantityOverride=true;
+    }else if(has(patch,'quantityRule')||has(patch,'quantityFactor')){
+      row.quantityOverride=false;
+      if(row.quantityRule)row.quantity=calculatedQuantity(row.quantityRule,has(row,'quantityFactor')?row.quantityFactor:1,estimate);
+    }
+  }
+  function applyPriceEdit(row,patch,estimate){
+    if(has(patch,'price')){
+      row.priceOverride=true;
+    }else if(has(patch,'priceRule')){
+      row.priceOverride=false;
+      if(row.priceRule==='monthlyRent')row.price=estimate.monthlyRent;
+    }
+  }
+  function refreshEstimateDerivedValues(project){
+    const estimate=project?.phase0?.spaceCard?.work?.repair?.estimate;
+    for(const section of estimate?.sections||[]){
+      for(const subsection of section.subsections){
+        for(const row of subsection.items){
+          if(QUANTITY_RULES.includes(row.quantityRule)&&!row.quantityOverride
+            &&(row.quantityOverride===false||!row.templateSnapshot||row.quantity===row.templateSnapshot.quantity)){
+            row.quantity=calculatedQuantity(row.quantityRule,has(row,'quantityFactor')?row.quantityFactor:1,estimate);
+            if(row.templateSnapshot)row.templateSnapshot.quantity=row.quantity;
+          }
+          if(row.priceRule==='monthlyRent'&&!row.priceOverride
+            &&(row.priceOverride===false||!row.templateSnapshot||row.price===row.templateSnapshot.price)){
+            row.price=estimate.monthlyRent;
+            if(row.templateSnapshot)row.templateSnapshot.price=row.price;
+          }
+        }
+      }
+    }
+    return project;
   }
   function removeEstimateRow(project,command={},context={}){
     const state=estimateLocation(project,command),id=text(command.itemId||command.id);
     const removed=state.subsection.items.find(item=>item.id===id);
     if(!removed)throw new Error('Строка сметы не найдена.');
-    if(text(removed.templateItemId))state.subsection.removedTemplateItemIds=Array.from(new Set((Array.isArray(state.subsection.removedTemplateItemIds)?state.subsection.removedTemplateItemIds:[]).concat([text(removed.templateItemId)])));
+    if(text(removed.templateItemId))appendRemoved(state.subsection,'removedTemplateItemIds',text(removed.templateItemId));
     state.subsection.items=state.subsection.items.filter(item=>item.id!==id);
     return saveEstimateMutation(state,command,context);
   }
-  function flatEstimateRows(estimate){
-    return calculateEstimate(estimate).sections.flatMap(section=>section.subsections.flatMap(subsection=>subsection.items.map(item=>({
+  function flatEstimateRows(summary){
+    return summary.sections.flatMap(section=>section.subsections.flatMap(subsection=>subsection.items.map(item=>({
       id:item.id,sectionId:section.id,sectionName:section.name,subsectionId:subsection.id,subsectionKind:subsection.kind,subsectionName:subsection.name,
       sourceKey:documentSourceKey(section,subsection,item),
-      name:item.name,price:item.price,quantity:item.quantity,unit:item.unit,amount:item.amount,link:item.link,customMade:Boolean(item.customMade)
+      templateVariant:item.templateSnapshot&&(['name','price','unit','link','notes','customMade'].some(field=>item[field]!==item.templateSnapshot[field])
+        ||(item.quantity==null)!==(item.templateSnapshot.quantity==null)),
+      name:item.name,price:item.price,quantity:item.quantity,unit:item.unit,amount:item.amount,link:item.link,customMade:Boolean(item.customMade),
+      ...(has(item,'notes')?{notes:item.notes}:{}),...(has(item,'procurement')?{procurement:item.procurement}:{})
     }))));
   }
   function keyPart(value){return encodeURIComponent(text(value));}
@@ -444,27 +615,39 @@
     if(templateSectionId&&templateSubsectionId&&templateItemId)return`template:${keyPart(templateSectionId)}:${keyPart(templateSubsectionId)}:${keyPart(templateItemId)}`;
     return`estimate:${keyPart(section.id)}:${keyPart(subsection.id)}:${keyPart(item.id)}`;
   }
-  function stableRowId(sourceKey){
-    const source=text(sourceKey);let hash=2166136261;
+  function hashString(source,seed){
+    let hash=seed;
     for(let index=0;index<source.length;index+=1){hash^=source.charCodeAt(index);hash=Math.imul(hash,16777619);}
-    return`spec-${(hash>>>0).toString(36)}`;
+    return(hash>>>0).toString(36);
   }
+  function stableRowId(sourceKey){return`spec-${hashString(text(sourceKey),2166136261)}`;}
   function aggregateRows(rows){
     const grouped=new Map();
     rows.forEach(row=>{
-      const key=text(row.sourceKey)||documentSourceKey({id:row.sectionId},{id:row.subsectionId,kind:row.subsectionKind},{id:row.id});
-      if(!grouped.has(key))grouped.set(key,Object.assign({},clone(row),{id:stableRowId(key),sourceKey:key,sections:[row.sectionName]}));
+      const source=text(row.sourceKey)||documentSourceKey({id:row.sectionId},{id:row.subsectionId,kind:row.subsectionKind},{id:row.id});
+      const difference=JSON.stringify([row.name,row.price,row.unit,row.link,row.customMade,row.quantity==null,row.notes]);
+      const group=grouped.get(source)||new Map();
+      grouped.set(source,group);
+      if(!group.has(difference)){
+        const key=row.templateVariant||Array.from(group.values()).some(item=>item.sourceKey===source)
+          ?`${source}:variant:${stableRowId(difference)}`:source;
+        const merged=Object.assign({},clone(row),{id:stableRowId(key),sourceKey:key,sections:[row.sectionName]});
+        delete merged.templateVariant;
+        group.set(difference,merged);
+      }
       else{
-        const target=grouped.get(key);target.quantity=Number((nonNegative(target.quantity)+nonNegative(row.quantity)).toFixed(2));target.amount=Number((nonNegative(target.amount)+nonNegative(row.amount)).toFixed(2));
+        const target=group.get(difference);
+        if(target.quantity!=null)target.quantity=Number((target.quantity+row.quantity).toFixed(2));
+        if(target.amount!=null)target.amount=Number((target.amount+row.amount).toFixed(2));
         if(!target.sections.includes(row.sectionName))target.sections.push(row.sectionName);
       }
     });
-    return Array.from(grouped.values());
+    return Array.from(grouped.values()).flatMap(group=>Array.from(group.values()));
   }
   function customFurniture(source){
     const estimate=source&&source.phase0?estimateOf(source):normalizeEstimate(source||{});
     if(!estimate)return[];
-    return aggregateRows(flatEstimateRows(estimate).filter(row=>row.subsectionKind==='furniture'&&row.customMade));
+    return aggregateRows(flatEstimateRows(calculateEstimate(estimate)).filter(row=>row.subsectionKind==='furniture'&&row.customMade));
   }
   function deriveLeaseStartDate(project,command={}){
     const approval=workOf(project).approval||{},signedLease=approval.documents&&approval.documents.signedLease||{};
@@ -482,9 +665,10 @@
     const row=Object.assign({},clone(input),{id:text(input.id)||fallbackId});
     if(Object.prototype.hasOwnProperty.call(row,'name'))row.name=text(row.name);
     if(Object.prototype.hasOwnProperty.call(row,'link'))row.link=safeUrl(row.link);
-    if(Object.prototype.hasOwnProperty.call(row,'price'))row.price=nonNegative(row.price);
-    if(Object.prototype.hasOwnProperty.call(row,'quantity'))row.quantity=nonNegative(row.quantity,1);
-    if(Object.prototype.hasOwnProperty.call(row,'amount'))row.amount=nonNegative(row.amount);
+    if(has(row,'price'))row.price=nonNegative(row.price,null);
+    if(has(row,'quantity'))row.quantity=nonNegative(row.quantity,null);
+    if(has(row,'amount'))row.amount=nonNegative(row.amount,null);
+    if(has(row,'offsetDays'))row.offsetDays=count(row.offsetDays);
     if(Object.prototype.hasOwnProperty.call(row,'percent'))row.percent=nonNegative(row.percent);
     if(Object.prototype.hasOwnProperty.call(row,'date'))row.date=dateOnly(row.date);
     if(Object.prototype.hasOwnProperty.call(row,'sourceKey'))row.sourceKey=text(row.sourceKey);
@@ -493,7 +677,7 @@
   function documentRowSnapshot(source={}){
     const row=normalizeDocumentRow(source);
     const snapshot={};
-    ['name','price','quantity','unit','amount','link','customMade','sectionId','sectionName','subsectionId','subsectionKind','subsectionName','sections'].forEach(key=>{
+    ['name','price','quantity','unit','amount','link','customMade','sectionId','sectionName','subsectionId','subsectionKind','subsectionName','sections','procurement','notes'].forEach(key=>{
       if(Object.prototype.hasOwnProperty.call(row,key))snapshot[key]=clone(row[key]);
     });
     return snapshot;
@@ -554,8 +738,8 @@
       const milestones=new Map(roadmap.rows.map(row=>[text(row.id),row]));
       payments.rows=(Array.isArray(payments.rows)?payments.rows:[]).map((sourceRow,index)=>{
         const row=normalizeDocumentRow(sourceRow,`paymentSchedule-row-${index+1}`),milestoneId=text(row.milestoneId),milestone=milestones.get(milestoneId);
-        if(milestone)return normalizeDocumentRow(Object.assign({},row,{date:dateOnly(milestone.date)}),row.id);
-        return milestoneId?normalizeDocumentRow(Object.assign({},row,{milestoneId:''}),row.id):row;
+        if(milestone)return normalizeDocumentRow(Object.assign({},row,{date:dateOnly(milestone.date),milestoneName:milestone.name}),row.id);
+        return normalizeDocumentRow(Object.assign({},row,{milestoneId:'',milestoneName:''}),row.id);
       });
       if(command.touchLinkedPayments){payments.updatedAt=at;payments.updatedById=actorId;}
       pack.documents.paymentSchedule=normalizeGeneratedDocument(payments,'paymentSchedule');
@@ -567,42 +751,54 @@
     return pack&&typeof pack==='object'?normalizeDocumentPack(pack):null;
   }
   function paymentTerms(command,milestones){
-    const source=Array.isArray(command.paymentTerms)&&command.paymentTerms.length?command.paymentTerms:[
+    const source=Array.isArray(command.paymentTerms)&&(command.preview||command.paymentTerms.length)?command.paymentTerms:[
       {name:'Аванс',percent:30,milestoneId:'milestone-1'},
       {name:'После выполнения черновых работ',percent:40,milestoneId:'milestone-3'},
       {name:'После чистовой отделки',percent:20,milestoneId:'milestone-4'},
       {name:'После приёмки помещения',percent:10,milestoneId:'milestone-6'}
     ];
-    const terms=source.map((item,index)=>({
+    const terms=source.map((item,index)=>Object.assign({},item,{
       id:text(item.id)||`payment-${index+1}`,name:text(item.name)||`Платёж ${index+1}`,
       percent:nonNegative(item.percent),milestoneId:text(item.milestoneId),date:dateOnly(item.date),paymentForm:text(item.paymentForm||command.paymentForm)||'Безналичный расчёт',status:text(item.status)||'planned'
     }));
     const percentTotal=Number(terms.reduce((sum,item)=>sum+item.percent,0).toFixed(2));
-    if(Math.abs(percentTotal-100)>.01)throw new Error('Сумма долей платежей должна составлять 100%.');
+    if(!command.preview&&Math.abs(percentTotal-100)>.01)throw new Error('Сумма долей платежей должна составлять 100%.');
     return terms.map(item=>Object.assign({},item,{date:item.date||((milestones.find(milestone=>milestone.id===item.milestoneId)||{}).date||'')}));
   }
   function generateDocuments(project,command={},context={}){
     const state=assertDocumentsEditable(assertProject(project)),estimate=estimateOf(project);
     if(!estimate||!estimate.generatedAt)throw new Error('Сначала сформируйте смету ремонта.');
-    const startDate=deriveLeaseStartDate(project,command);
-    if(!startDate)throw new Error('Укажите дату подписания договора аренды.');
-    const at=text(context.now)||new Date().toISOString(),actorId=text(command.actorId)||null,summary=calculateEstimate(estimate),rows=flatEstimateRows(estimate),specification=aggregateRows(rows),ordered=customFurniture(estimate);
-    const milestones=Array.isArray(command.milestones)&&command.milestones.length?command.milestones.map((item,index)=>normalizeDocumentRow(Object.assign({id:`milestone-${index+1}`,status:'planned',controlPoint:true},item),`milestone-${index+1}`)):defaultMilestones(startDate,command.repairDurationDays);
-    const terms=paymentTerms(command,milestones);let allocated=0;
+    const startDate=command.preview&&has(command,'startDate')?dateOnly(command.startDate):deriveLeaseStartDate(project,command);
+    if(!startDate&&!command.preview)throw new Error('Укажите дату подписания договора аренды.');
+    const at=text(context.now)||new Date().toISOString(),actorId=text(command.actorId)||null,summary=calculateEstimate(estimate);
+    const rows=flatEstimateRows(summary),specification=aggregateRows(rows.filter(row=>row.procurement!==false));
+    const ordered=aggregateRows(rows.filter(row=>row.subsectionKind==='furniture'&&row.customMade));
+    rows.forEach(row=>delete row.templateVariant);
+    const milestones=Array.isArray(command.milestones)&&(command.preview||command.milestones.length)?command.milestones.map((item,index)=>normalizeDocumentRow(Object.assign({id:`milestone-${index+1}`,status:'planned',controlPoint:true},item),`milestone-${index+1}`)):defaultMilestones(startDate,command.repairDurationDays);
+    const terms=paymentTerms(command,milestones);
+    const balanceLast=!terms.some(term=>term.amountOverride)&&Math.abs(terms.reduce((sum,term)=>sum+term.percent,0)-100)<=.001;
+    let allocated=0;
     const payments=terms.map((term,index)=>{
-      const amount=index===terms.length-1?Number((summary.total-allocated).toFixed(2)):Number((summary.total*term.percent/100).toFixed(2));allocated+=amount;
+      const amount=term.amountOverride?nonNegative(term.amount):balanceLast&&index===terms.length-1
+        ?Number((summary.total-allocated).toFixed(2))
+        :Number((summary.total*term.percent/100).toFixed(2));
+      allocated+=amount;
       return Object.assign({},term,{amount});
     });
-    const commonMeta={area:estimate.area,ceilingHeight:estimate.ceilingHeight,cabinetsCount:estimate.cabinetsCount,restroomsCount:estimate.restroomsCount,total:summary.total};
+    const commonMeta={cabinetsCount:estimate.cabinetsCount,restroomsCount:estimate.restroomsCount,total:summary.total};
+    for(const field of METRIC_FIELDS)commonMeta[field]=estimate[field];
     const documents={
       customOrders:{kind:'customOrders',title:DOCUMENT_TITLES.customOrders,rows:stampGeneratedRows(ordered),meta:Object.assign({},commonMeta,{total:Number(ordered.reduce((sum,item)=>sum+item.amount,0).toFixed(2))})},
       repairRoadmap:{kind:'repairRoadmap',title:DOCUMENT_TITLES.repairRoadmap,rows:milestones,meta:Object.assign({},commonMeta,{startDate,endDate:milestones.length?milestones[milestones.length-1].date:startDate,durationDays:count(command.repairDurationDays,60)})},
-      purchaseSpecification:{kind:'purchaseSpecification',title:DOCUMENT_TITLES.purchaseSpecification,rows:stampGeneratedRows(specification),meta:commonMeta},
+      purchaseSpecification:{kind:'purchaseSpecification',title:DOCUMENT_TITLES.purchaseSpecification,rows:stampGeneratedRows(specification),meta:Object.assign({},commonMeta,{total:Number(specification.reduce((sum,item)=>sum+item.amount,0).toFixed(2))})},
       paymentSchedule:{kind:'paymentSchedule',title:DOCUMENT_TITLES.paymentSchedule,rows:payments,meta:Object.assign({},commonMeta,{paymentForm:text(command.paymentForm)||'Безналичный расчёт'})},
       fullEstimate:{kind:'fullEstimate',title:DOCUMENT_TITLES.fullEstimate,rows:stampGeneratedRows(rows),meta:Object.assign({},commonMeta,{sectionTotals:summary.sections.map(section=>({id:section.id,name:section.name,total:section.total})),subsectionTotals:summary.subsections})}
     };
     DOCUMENT_KINDS.forEach(kind=>{documents[kind]=normalizeGeneratedDocument(Object.assign({},documents[kind],{updatedAt:at,updatedById:actorId}),kind);});
-    state.repair.documentPack=reconcileRoadmapPack({status:'draft',startDate,documents,generatedAt:at,generatedById:actorId,updatedAt:at,updatedById:actorId},{actorId},{now:at});
+    state.repair.documentPack=reconcileRoadmapPack({
+      status:'draft',startDate,startDateOverride:Boolean(command.startDateOverride),requestedDurationDays:count(command.repairDurationDays,60),
+      defaultPaymentForm:text(command.paymentForm)||'Безналичный расчёт',documents,generatedAt:at,generatedById:actorId,updatedAt:at,updatedById:actorId
+    },{actorId},{now:at});
     state.repair.updatedAt=at;
     return state.next;
   }
@@ -618,6 +814,10 @@
   }
   function saveDocumentMutation(state,command,context){
     const at=text(context&&context.now)||new Date().toISOString(),actorId=text(command&&command.actorId)||state.pack.updatedById||null;
+    if(['customOrders','purchaseSpecification'].includes(state.kind)){
+      const total=Number(state.document.rows.reduce((sum,row)=>sum+nonNegative(row.amount),0).toFixed(2));
+      state.document.meta=Object.assign({},state.document.meta,{total});
+    }
     state.document.updatedAt=at;state.document.updatedById=actorId;state.pack.documents[state.kind]=normalizeGeneratedDocument(state.document,state.kind);
     state.pack.status='draft';state.pack.updatedAt=at;state.pack.updatedById=actorId;state.repair.documentPack=normalizeDocumentPack(state.pack);state.repair.updatedAt=at;
     return state.next;
@@ -630,11 +830,12 @@
   }
   function addDocumentRow(project,command={},context={}){
     const state=documentState(project,command),row=command.row&&typeof command.row==='object'?command.row:command,id=text(row.id)||nextId(state.document.rows,`${state.kind}-row`);
+    if(state.document.rows.some(item=>item.id===id))throw new Error('Строка с таким идентификатором уже существует.');
     state.document.rows.push(normalizeDocumentRow(Object.assign({},row,{id}),id));
-    if(state.kind==='repairRoadmap'){
-      state.pack.documents.repairRoadmap=state.document;
+    if(state.kind==='repairRoadmap'||state.kind==='paymentSchedule'){
+      state.pack.documents[state.kind]=state.document;
       state.pack=reconcileRoadmapPack(state.pack,Object.assign({},command,{touchLinkedPayments:true}),context);
-      state.document=state.pack.documents.repairRoadmap;
+      state.document=state.pack.documents[state.kind];
     }
     return saveDocumentMutation(state,command,context);
   }
@@ -652,15 +853,26 @@
       Object.keys(nextPatch).filter(key=>!ignored.has(key)).forEach(key=>overrides.add(key));
       state.document.rows[index].manualOverrides=Array.from(overrides);
     }
-    if(['customOrders','purchaseSpecification','fullEstimate'].includes(state.kind)&&(Object.prototype.hasOwnProperty.call(nextPatch,'price')||Object.prototype.hasOwnProperty.call(nextPatch,'quantity'))&&!Object.prototype.hasOwnProperty.call(nextPatch,'amount'))state.document.rows[index].amount=Number((nonNegative(state.document.rows[index].price)*nonNegative(state.document.rows[index].quantity,1)).toFixed(2));
-    if(state.kind==='paymentSchedule'&&Object.prototype.hasOwnProperty.call(nextPatch,'paymentForm'))state.document.meta=Object.assign({},state.document.meta,{paymentForm:text(nextPatch.paymentForm)});
+    if(['customOrders','purchaseSpecification','fullEstimate'].includes(state.kind)&&(has(nextPatch,'price')||has(nextPatch,'quantity'))&&!has(nextPatch,'amount')){
+      const row=state.document.rows[index];
+      row.amount=row.price==null||row.quantity==null?null:Number((row.price*row.quantity).toFixed(2));
+    }
+    if(state.kind==='paymentSchedule'&&has(nextPatch,'paymentForm')){
+      state.document.rows[index].paymentFormOverride=true;
+      state.document.meta=Object.assign({},state.document.meta,{paymentForm:text(nextPatch.paymentForm)});
+    }
     if(state.kind==='paymentSchedule'&&Object.prototype.hasOwnProperty.call(nextPatch,'date')&&!Object.prototype.hasOwnProperty.call(nextPatch,'milestoneId')&&text(currentRow.milestoneId)){
       state.document.rows[index].milestoneId='';
     }
-    if(state.kind==='repairRoadmap'){
-      state.pack.documents.repairRoadmap=state.document;
+    if(state.kind==='paymentSchedule'&&has(nextPatch,'amount'))state.document.rows[index].amountOverride=true;
+    if(state.kind==='paymentSchedule'&&has(nextPatch,'percent')&&!currentRow.amountOverride){
+      state.document.rows[index].amount=Number((nonNegative(state.document.meta.total)*state.document.rows[index].percent/100).toFixed(2));
+    }
+    if(state.kind==='repairRoadmap'&&(has(nextPatch,'date')||has(nextPatch,'offsetDays')))state.document.rows[index].scheduleOverride=true;
+    if(state.kind==='repairRoadmap'||state.kind==='paymentSchedule'){
+      state.pack.documents[state.kind]=state.document;
       state.pack=reconcileRoadmapPack(state.pack,Object.assign({},command,{touchLinkedPayments:true}),context);
-      state.document=state.pack.documents.repairRoadmap;
+      state.document=state.pack.documents[state.kind];
     }
     return saveDocumentMutation(state,command,context);
   }
@@ -688,7 +900,7 @@
     const fullEstimate=pack.documents.fullEstimate,purchaseSpecification=pack.documents.purchaseSpecification;
     if(!(fullEstimate.rows||[]).length||!(purchaseSpecification.rows||[]).length||nonNegative(fullEstimate.meta&&fullEstimate.meta.total)<=0)return false;
     const roadmap=pack.documents.repairRoadmap.rows||[],payments=pack.documents.paymentSchedule.rows||[];
-    if(!roadmap.length||roadmap.some(row=>!text(row.name)||!dateOnly(row.date))||dateOnly(roadmap[0].date)!==dateOnly(pack.startDate))return false;
+    if(!roadmap.some(row=>row.controlPoint!==false)||roadmap.some(row=>!text(row.name)||!dateOnly(row.date))||dateOnly(roadmap[0].date)!==dateOnly(pack.startDate))return false;
     const roadmapDates=roadmap.map(row=>dateOnly(row.date));
     if(roadmapDates.some((date,index)=>index>0&&date<roadmapDates[index-1]))return false;
     const roadmapMeta=pack.documents.repairRoadmap.meta||{},expectedDuration=Math.max(0,daysBetween(pack.startDate,roadmapDates[roadmapDates.length-1]));
@@ -722,11 +934,12 @@
   }
 
   return Object.freeze({
-    SCHEMA_VERSION,SUBSECTION_KINDS,SUBSECTION_LABELS,SECTION_SCOPES,DOCUMENT_KINDS,DOCUMENT_TITLES,
-    defaultSettings,normalizeSettings,settingsSignature,normalizeSection,normalizeSubsection,normalizeTemplateItem,
+    SCHEMA_VERSION,SUBSECTION_KINDS,SUBSECTION_LABELS,SECTION_SCOPES,QUANTITY_RULES,DOCUMENT_KINDS,DOCUMENT_TITLES,
+    defaultSettings,normalizeSettings,settingsSignature,importCatalog,normalizeSection,normalizeSubsection,normalizeTemplateItem,
     addSection,updateSection,removeSection,addSubsection,removeSubsection,addTemplateItem,updateTemplateItem,removeTemplateItem,
-    normalizeEstimate,estimateOf,generateEstimate,generateAll,updateEstimate,addEstimateRow,updateEstimateRow,removeEstimateRow,calculateEstimate,customFurniture,
-    deriveLeaseStartDate,normalizeGeneratedDocument,normalizeDocumentPack,documentsOf,generateDocuments,updateDocument,addDocumentRow,updateDocumentRow,removeDocumentRow,
+    normalizeEstimate,estimateOf,estimateMetrics:metricsOf,generateEstimate,generateAll,updateEstimate,addEstimateRow,updateEstimateRow,removeEstimateRow,calculateEstimate,customFurniture,
+    addEstimateSection,updateEstimateSection,removeEstimateSection,addEstimateSubsection,updateEstimateSubsection,removeEstimateSubsection,refreshEstimateDerivedValues,
+    deriveLeaseStartDate,defaultMilestones,addDays,normalizeGeneratedDocument,normalizeDocumentPack,documentsOf,generateDocuments,updateDocument,addDocumentRow,updateDocumentRow,removeDocumentRow,
     canAgreeDocuments,agreeDocuments
   });
 });

@@ -17,6 +17,9 @@ declare global {
     SlogiProposalStage: any
     SlogiApprovalStage: any
     SlogiRepairStage: any
+    SlogiRepairEstimateCatalog?: {
+      importWorkbook(file: File): Promise<{ sections: unknown[]; catalogVersion: string }>
+    }
     SlogiRepairEstimate: any
     SlogiRepairDocumentsXlsx?: any
     SlogiProposalDocument: any

@@ -194,10 +194,14 @@ try {
   const repairTabLabels = () => repairCard.locator('.property-tabs button').evaluateAll(buttons => buttons.map(button => (button.textContent || '').replace(/·/g, '').trim()))
   assert.deepEqual(await repairTabLabels(), ['Документы', 'Ремонт', 'Выход из ремонта'])
   assert.deepEqual(await repairCard.locator('.property-tabs button').evaluateAll(buttons => buttons.map(button => button.disabled)), [false, true, true])
-  await repairCard.locator('.repair-document-tabs').waitFor()
-  assert.equal(await repairCard.getByLabel('Дата подписания ДА').inputValue(), '2026-10-28')
-  const repairDownloadPromise = page.waitForEvent('download')
-  await repairCard.getByRole('button', { name: 'Скачать выбранный XLSX' }).click()
+  await repairCard.locator('.repair-file-list').waitFor()
+  await repairCard.getByRole('button', { name: 'Параметры', exact: true }).click()
+  assert.equal(await repairCard.getByLabel('Подписание договора / начало ремонта').inputValue(), '2026-10-28')
+  await page.keyboard.press('Escape')
+  const repairDownloadPromise = page.waitForEvent('download', { timeout: 5000 }).catch(async error => {
+    throw new Error(await page.locator('[role="alert"]').allTextContents().then(alerts => alerts.join(' / ')) || error.message)
+  })
+  await repairCard.getByRole('button', { name: 'Скачать XLSX · Дорожная карта ремонта', exact: true }).click()
   assert.match((await repairDownloadPromise).suggestedFilename(), /\.xlsx$/u)
   const repairLayout = await repairCard.evaluate(card => ({
     overflow: card.scrollWidth - card.clientWidth,

@@ -1,5 +1,5 @@
 const syncedEstimateKinds = new Set(['customOrders', 'purchaseSpecification'])
-const snapshotFields = ['name', 'price', 'quantity', 'unit', 'amount', 'link', 'customMade', 'sectionId', 'sectionName', 'subsectionId', 'subsectionKind', 'subsectionName', 'sections']
+const snapshotFields = ['name', 'price', 'quantity', 'unit', 'amount', 'link', 'customMade', 'sectionId', 'sectionName', 'subsectionId', 'subsectionKind', 'subsectionName', 'sections', 'notes']
 
 function list(value) {
   return Array.isArray(value) ? value : []
@@ -21,7 +21,7 @@ function rowOverrides(current) {
       if (Object.prototype.hasOwnProperty.call(baseline, field) && !sameValue(current?.[field], baseline[field])) explicit.add(field)
     }
   }
-  if (explicit.has('price') || explicit.has('quantity')) explicit.add('amount')
+  if (!explicit.has('amount') && baseline && (explicit.has('price') || explicit.has('quantity'))) explicit.add('amount')
   return explicit
 }
 
@@ -30,6 +30,9 @@ function mergeGeneratedRow(generated, current) {
   const merged = { ...clone(current), ...clone(generated) }
   for (const field of rowOverrides(current)) {
     if (Object.prototype.hasOwnProperty.call(current, field)) merged[field] = clone(current[field])
+  }
+  if (!list(current.manualOverrides).includes('amount') && (list(current.manualOverrides).includes('price') || list(current.manualOverrides).includes('quantity'))) {
+    merged.amount = merged.price == null || merged.quantity == null ? null : Number((merged.price * merged.quantity).toFixed(2))
   }
   merged.id = generated.id
   if (generated.sourceKey) merged.sourceKey = generated.sourceKey
@@ -81,7 +84,11 @@ function reconcileEstimateDocument(generated, previous) {
     ...clone(generated),
     title: String(previous?.title || '').trim() || generated.title,
     rows,
-    meta: { ...(clone(generated?.meta) || {}), ...tombstoneMeta }
+    meta: {
+      ...(clone(generated?.meta) || {}),
+      ...tombstoneMeta,
+      total: Number(rows.reduce((total, row) => total + (Number(row.amount) || 0), 0).toFixed(2))
+    }
   }
 }
 

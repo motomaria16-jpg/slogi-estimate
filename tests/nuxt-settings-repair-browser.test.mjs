@@ -9,9 +9,60 @@ const root = resolve(dirname(dirname(fileURLToPath(import.meta.url))))
 const publicRoot = join(root, 'frontend', '.output', 'public')
 const chromePath = String(process.env.SLOGI_LOCAL_CHROME || '')
 const nodeModules = String(process.env.SLOGI_NODE_MODULES || '')
+const repairMatrixPath = process.env.SLOGI_REPAIR_MATRIX
 const hasBrowserRuntime = Boolean(chromePath && nodeModules)
 
-test('settings stay concise and update an open repair document immediately', { skip: !hasBrowserRuntime }, async () => {
+async function matrixFixture(page) {
+  const buffer = await page.evaluate(async () => {
+    const sheets = {
+      'Мебель и оснащение': {
+        A5: 'Наименование', B5: 'Цена, ₽', C5: 'Кол-во',
+        A30: 'КАБИНЕТЫ', A31: 'Стул кабинета (пробный)', B31: 3200, C31: { formula: 'D3', cached: 6 }, A44: 'ИТОГО КАБИНЕТЫ'
+      },
+      'Материлы': {
+        A22: 'САНУЗЕЛ', A24: 'Унитаз (пробный)', B24: 5000, C24: { formula: "'Мебель и оснащение'!D4", cached: 2 }
+      },
+      'Бюджет объекта': {},
+      'Работа': {},
+      'Техника': {},
+      'Стартовый ОК_ИиМ': {},
+      'Стартовый ОК_ОР': {},
+      'Стартовый ОК_МБ+Открытие': {}
+    }
+    const prefix = 'http://schemas.openxmlformats.org'
+    const xmlns = `${prefix}/spreadsheetml/2006/main`
+    const relNs = `${prefix}/officeDocument/2006/relationships`
+    const xmlEscape = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    const encoder = new TextEncoder()
+    const entry = (name, value) => ({ name, data: encoder.encode(value) })
+    const sheetNames = Object.keys(sheets)
+    const entries = [
+      entry('xl/workbook.xml', `<x:workbook xmlns:x="${xmlns}" xmlns:r="${relNs}"><x:sheets>${sheetNames.map((name, i) => `<x:sheet name="${name}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</x:sheets></x:workbook>`),
+      entry('xl/_rels/workbook.xml.rels', `<Relationships xmlns="${prefix}/package/2006/relationships">${sheetNames.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${relNs}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>`)
+    ]
+    for (const [index, sheet] of Object.values(sheets).entries()) {
+      const worksheetRows = new Map()
+      for (const [ref, value] of Object.entries(sheet)) {
+        const row = Number(ref.replace(/^[A-Z]+/, ''))
+        const cells = worksheetRows.get(row) ?? []
+        if (typeof value === 'string') cells.push(`<x:c r="${ref}" t="inlineStr"><x:is><x:t>${xmlEscape(value)}</x:t></x:is></x:c>`)
+        else if (typeof value === 'number') cells.push(`<x:c r="${ref}"><x:v>${value}</x:v></x:c>`)
+        else cells.push(`<x:c r="${ref}"><x:f>${xmlEscape(value.formula)}</x:f><x:v>${value.cached}</x:v></x:c>`)
+        worksheetRows.set(row, cells)
+      }
+      const rows = [...worksheetRows].map(([row, cells]) => `<x:row r="${row}">${cells.join('')}</x:row>`).join('')
+      entries.push(entry(`xl/worksheets/sheet${index + 1}.xml`, `<x:worksheet xmlns:x="${xmlns}"><x:sheetData>${rows}</x:sheetData></x:worksheet>`))
+    }
+    return Array.from(new Uint8Array(await (await window.OfficeZip.zip(entries)).arrayBuffer()))
+  })
+  return {
+    name: 'Пробный шаблон.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(buffer)
+  }
+}
+
+test('settings import the matrix and update an open repair document without reopening it', { skip: !hasBrowserRuntime }, async () => {
   const { chromium } = await import(pathToFileURL(join(nodeModules, 'playwright', 'index.mjs')).href)
   const mime = {
     '.html': 'text/html; charset=utf-8',
@@ -47,17 +98,18 @@ test('settings stay concise and update an open repair document immediately', { s
   await context.addInitScript(() => {
     if (document.documentElement) document.documentElement.setAttribute('data-slogi-access', 'granted')
   })
-  await context.route('**/legacy/shared-workspace.js', route => route.fulfill({
+  await context.route(/\/legacy\/shared-workspace\.js(?:\?|$)/, route => route.fulfill({
     status: 200,
     contentType: 'application/javascript',
     body: `
       document.documentElement.setAttribute('data-slogi-access','granted');
-      window.SlogiCloud={ready:true,user:{id:'settings-repair-browser',user_metadata:{role:'Администратор'}},workspaceId:'settings-repair-browser',sync:async()=>({}),schedulePush(){}};
+      window.SlogiCloud={ready:true,user:{id:'settings-repair-browser',user_metadata:{role:'Администратор'}},workspaceId:'settings-repair-browser',sync:async()=>{sessionStorage.setItem('testSlogiSyncCalled','yes');return true;},schedulePush(){}};
       window.dispatchEvent(new CustomEvent('slogi:workspace-ready'));
     `
   }))
 
   const page = await context.newPage()
+  await page.clock.setFixedTime(new Date('2026-10-10T09:00:00+03:00'))
   const issues = []
   page.on('pageerror', error => issues.push(error.message))
   page.on('console', message => {
@@ -105,10 +157,32 @@ test('settings stay concise and update an open repair document immediately', { s
     assert.equal(await saveButton.isEnabled(), true)
     await page.setViewportSize({ width: 1440, height: 900 })
 
+    const workbookInput = page.locator('input[accept^=".xlsx"]')
+    assert.equal(await page.getByRole('button', { name: 'Загрузить шаблон Excel', exact: true }).isEnabled(), true)
+    const workbook = repairMatrixPath || await matrixFixture(page)
+    await workbookInput.setInputFiles(workbook)
+    await page.getByText('Типовые позиции загружены в шаблон сметы.', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('testSlogiSyncCalled')), 'yes')
+    const imported = await page.evaluate(() => {
+      const settings = window.SlogiPro.read().settings.repairEstimateTemplate
+      return settings.sections.flatMap(section => section.subsections.flatMap(subsection =>
+        subsection.items.map(item => ({ name: item.name, scope: section.scope }))))
+    })
+    assert.ok(imported.some(row => row.scope === 'cabinet'), 'Cabinet positions are loaded')
+    assert.ok(imported.some(row => row.scope === 'restroom'), 'Restroom positions are loaded')
+    if (repairMatrixPath) assert.ok(imported.length > 200, 'The supplied workbook has hundreds of positions')
+    else {
+      assert.deepEqual(imported.find(row => row.name === 'Стул кабинета (пробный)')?.scope, 'cabinet')
+      assert.deepEqual(imported.find(row => row.name === 'Унитаз (пробный)')?.scope, 'restroom')
+    }
+    await workbookInput.setInputFiles(workbook)
+    await page.getByText('Этот шаблон Excel уже загружен.', { exact: true }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Отменить изменения', exact: true }).isDisabled(), true)
+
     await page.evaluate(() => {
       const estimate = window.SlogiRepairEstimate
       const pro = window.SlogiPro
-      const settings = estimate.defaultSettings()
+      const settings = pro.read().settings.repairEstimateTemplate
       const project = {
         id: 'settings-repair-browser-fixture',
         address: 'Москва, улица Автосинхронизации, 1',
@@ -153,8 +227,24 @@ test('settings stay concise and update an open repair document immediately', { s
     await page.getByRole('button', { name: 'Открыть документы', exact: true }).click()
     const card = page.locator('.property-card')
     await card.getByRole('heading', { name: 'Ремонт помещения', exact: true }).waitFor()
-    await card.getByRole('button', { name: 'Заказные позиции' }).waitFor()
-    assert.equal(await card.locator('.repair-document-tab.active span').innerText(), 'Заказные позиции')
+    assert.equal(await card.getByRole('list', { name: 'Документы ремонта' }).getByRole('listitem').count(), 5)
+    await card.getByRole('button', { name: 'Параметры', exact: true }).click()
+    const parameters = card.getByRole('dialog', { name: 'Параметры ремонта', exact: true })
+    await parameters.getByLabel('Кабинеты', { exact: true }).fill('3')
+    await parameters.getByLabel('Санузлы', { exact: true }).fill('2')
+    await parameters.getByRole('button', { name: 'Применить и пересчитать', exact: true }).click()
+    await parameters.waitFor({ state: 'hidden' })
+    const quantities = await page.evaluate(() => {
+      const project = window.SlogiPro.readLocations()[0]
+      const state = project.phase0.spaceCard.work.repair
+      return state.estimate.sections.flatMap(section => section.subsections.flatMap(subsection =>
+        subsection.items.map(item => ({ templateItemId: item.templateItemId, quantity: item.quantity }))))
+    })
+    assert.deepEqual(quantities.filter(row => row.templateItemId === 'matrix-furniture-31').map(row => row.quantity), [1, 1, 1])
+    assert.deepEqual(quantities.filter(row => row.templateItemId === 'matrix-materials-24').map(row => row.quantity), [1, 1])
+    await card.getByRole('button', { name: 'Открыть · Заказные позиции', exact: true }).click()
+    const customOrders = card.getByRole('dialog', { name: 'Заказные позиции', exact: true })
+    await customOrders.waitFor()
 
     const cardMarker = `same-card-${Date.now()}`
     await card.evaluate((node, marker) => { node.dataset.browserSyncMarker = marker }, cardMarker)
@@ -183,14 +273,14 @@ test('settings stay concise and update an open repair document immediately', { s
       pro.write(state, 'repair-estimate-template-update')
     }, { customPosition })
 
-    await page.waitForFunction(value => Array.from(document.querySelectorAll('.property-card .repair-document-row-editor input[type="text"]'))
+    await page.waitForFunction(value => Array.from(document.querySelectorAll('.property-card .repair-edit-rows input[type="text"]'))
       .some(input => input.value === value), customPosition)
     assert.equal(page.url(), urlBeforeTemplateUpdate, 'Template sync must not navigate or remount the page')
     assert.equal(await card.getAttribute('data-browser-sync-marker'), cardMarker, 'The open property card must not remount')
-    assert.equal(await card.locator('.repair-document-tab.active span').innerText(), 'Заказные позиции')
+    assert.equal(await customOrders.isVisible(), true, 'An open document remains open')
 
     const synchronizedState = await page.evaluate(({ customPosition }) => {
-      const project = JSON.parse(localStorage.getItem('slogi_locations_v1') || '[]')[0]
+      const project = window.SlogiPro.readLocations()[0]
       const repair = project.phase0.spaceCard.work.repair
       const estimateRows = repair.estimate.sections.flatMap(section => section.subsections.flatMap(subsection => subsection.items))
       return {
@@ -204,6 +294,60 @@ test('settings stay concise and update an open repair document immediately', { s
     assert.equal(synchronizedState.documentRow?.customMade, true)
     assert.equal(synchronizedState.documentRow?.price, 125000)
     assert.equal(synchronizedState.templateSignature, synchronizedState.currentSignature)
+
+    await customOrders.getByRole('button', { name: 'Закрыть окно', exact: true }).click()
+    const approvalButton = card.getByRole('button', { name: 'Документы согласованы', exact: true })
+    await approvalButton.click()
+    const approval = card.getByRole('dialog', { name: 'Согласование документов', exact: true })
+    const preview = await approval.locator('.repair-calendar-points li').evaluateAll(points => points.map(point => ({
+      name: point.querySelector('span').textContent,
+      date: point.querySelector('time').dateTime
+    })))
+    assert.equal(preview.length, 6)
+    assert.equal(preview[0].date, '2026-10-01')
+    const currentRepair = () => page.evaluate(() => {
+      const { phase0 } = window.SlogiPro.readLocations()[0]
+      return phase0.spaceCard.work.repair
+    })
+    assert.equal((await currentRepair()).stage, 'documents')
+    assert.equal((await currentRepair()).calendarEvents?.length || 0, 0)
+    await approval.getByRole('button', { name: 'Отменить', exact: true }).click()
+    await approval.waitFor({ state: 'hidden' })
+    await approvalButton.click()
+    await approval.getByRole('button', { name: 'Подтвердить согласование', exact: true }).click()
+    await page.waitForURL(/repair\.html\?section=repair/)
+    await page.getByRole('heading', { name: 'Процесс ремонта', exact: true }).waitFor()
+    const agreedRepair = await currentRepair()
+    assert.equal(agreedRepair.stage, 'repair')
+    assert.equal(agreedRepair.documentPack.status, 'agreed')
+    assert.deepEqual(agreedRepair.calendarEvents.map(point => ({ name: point.title, date: point.date })), preview)
+    assert.equal(new Set(agreedRepair.calendarEvents.map(point => point.id)).size, preview.length)
+    await page.getByRole('button', { name: 'Календарь', exact: true }).click()
+    await page.getByRole('button', { name: /Контроль ремонта Начало ремонта/ }).waitFor()
+    assert.equal(await page.locator('.agenda-item.is-repair-control-point').filter({ hasText: 'Начало ремонта' }).count(), 1)
+
+    if (repairMatrixPath) {
+      const bytes = await page.evaluate(() => {
+        const { SlogiPro: pro } = window
+        const encode = value => new TextEncoder().encode(JSON.stringify(value)).length
+        const [stored] = JSON.parse(localStorage.getItem('slogi_locations_v1'))
+        const [hydrated] = pro.readLocations()
+        const storedRepair = stored.phase0.spaceCard.work.repair
+        const hydratedRepair = hydrated.phase0.spaceCard.work.repair
+        return {
+          locations: encode(pro.readLocations()),
+          workspace: encode(pro.read()),
+          storedLocations: encode([stored]),
+          estimate: encode(storedRepair.estimate),
+          documents: encode(storedRepair.documentPack),
+          gzip: [3, 6, 9].map(level => ['estimate', 'documentPack'].map(field => window.pako.gzip(JSON.stringify(hydratedRepair[field]), { level }).length))
+        }
+      })
+      console.log(`Matrix fixture storage: ${bytes.locations} hydrated bytes and ${bytes.storedLocations} stored bytes for the 3/2 project, ${bytes.workspace} bytes for workspace settings`)
+      console.log(`Matrix fixture payload: estimate=${bytes.estimate}, documents=${bytes.documents}, other=${bytes.storedLocations - bytes.estimate - bytes.documents}, raw gzip [3,6,9]=${JSON.stringify(bytes.gzip)}`)
+      assert.ok(bytes.storedLocations < bytes.locations * .25, 'Repair documents remain compact in browser storage')
+      assert.ok(bytes.storedLocations + bytes.workspace < 2 ** 19, 'The fixture with a real matrix uses less than half of the shared workspace limit')
+    }
     assert.deepEqual(issues, [])
     console.log('nuxt settings/repair browser: PASS')
   } finally {

@@ -1,5 +1,7 @@
 const legacyScripts = [
   'phase0-config.js',
+  'pako.min.js',
+  'repair-workspace-codec.js',
   'shared-workspace.js',
   'professional-core.js',
   'workflow-storage.js',
@@ -8,7 +10,6 @@ const legacyScripts = [
   'cluster-geometry.js',
   'search-space-card.js',
   'premises-list-card.js',
-  'pako-inflate.min.js',
   'office-zip.js',
   'xlsx-workflow.js',
   'phase0-services.js',
@@ -19,18 +20,26 @@ const legacyScripts = [
   'proposal-stage.js',
   'approval-stage.js',
   'repair-stage.js',
+  'repair-estimate-catalog.js',
   'repair-estimate.js',
   'repair-documents-xlsx.js',
   'proposal-document.js'
 ]
 
 const versionedScripts = new Set([
+  'repair-workspace-codec.js',
+  'professional-core.js',
+  'workflow-storage.js',
   'search-space-card.js',
+  'xlsx-workflow.js',
   'phase0-services.js',
   'work-calendar.js',
   'proposal-stage.js',
   'approval-stage.js',
-  'repair-stage.js'
+  'repair-stage.js',
+  'repair-estimate-catalog.js',
+  'repair-estimate.js',
+  'repair-documents-xlsx.js'
 ])
 
 function loadScript(file: string, buildId: string) {

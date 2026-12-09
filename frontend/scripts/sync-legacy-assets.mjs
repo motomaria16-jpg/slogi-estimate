@@ -14,6 +14,9 @@ if (!`${target}${sep}`.startsWith(publicRoot)) {
 
 const files = [
   'phase0-config.js',
+  'pako.min.js',
+  'pako-LICENSE.txt',
+  'repair-workspace-codec.js',
   'shared-workspace.js',
   'professional-core.js',
   'workflow-storage.js',
@@ -34,6 +37,7 @@ const files = [
   'proposal-stage.js',
   'approval-stage.js',
   'repair-stage.js',
+  'repair-estimate-catalog.js',
   'repair-estimate.js',
   'repair-documents-xlsx.js',
   'proposal-document.js',

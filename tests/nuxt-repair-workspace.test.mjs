@@ -53,25 +53,23 @@ test('repair list cards have stage-specific status and action labels', () => {
 
 test('repair documents are generated, editable, exportable and responsive', () => {
   const tab = read('frontend/app/components/PropertyRepairStageTab.vue')
-  const css = read('frontend/app/assets/css/main.css')
+  const draft = read('frontend/app/utils/refreshRepairDraft.js')
 
   for (const kind of ['customOrders', 'repairRoadmap', 'purchaseSpecification', 'paymentSchedule', 'fullEstimate']) {
     assert.match(tab, new RegExp(`kind: '${kind}'`))
   }
-  assert.match(tab, /repairEstimate\.generateDocuments/)
-  assert.match(tab, /repairEstimate\.addEstimateRow/)
-  assert.match(tab, /repairEstimate\.updateEstimateRow/)
-  assert.match(tab, /repairEstimate\.removeEstimateRow/)
+  assert.match(draft, /api\.generateDocuments/)
+  assert.match(tab, /editEstimate\('addEstimateRow'/)
+  assert.match(tab, /editEstimate\('updateEstimateRow'/)
+  assert.match(tab, /editEstimate\('removeEstimateRow'/)
   assert.match(tab, /exportDocument/)
   assert.match(tab, /exportFullEstimate/)
   assert.match(tab, /exportCustomFurniture/)
   assert.match(tab, /workflow\.download\(/)
-  assert.match(tab, /rebaseRepairEstimate\(generatedEstimate, currentEstimate\)/)
-  assert.match(tab, /reconcileRepairDocumentPack\(generatedPack, pack\)/)
-  assert.match(tab, /milestones: pack\?\.documents\?\.repairRoadmap\?\.rows/)
-  assert.match(tab, /paymentTerms: pack\?\.documents\?\.paymentSchedule\?\.rows/)
-  assert.match(tab, /estimateUsesCurrentSettings\(project, value\)/)
-  assert.match(tab, /structureChanged \|\| !estimateUsesCurrentSettings\(project, value\)/)
+  assert.match(draft, /rebaseRepairEstimate\(estimate, currentEstimate\)/)
+  assert.match(draft, /reconcileRepairDocumentPack\(generatedPack, previousPack\)/)
+  assert.match(draft, /milestones: refreshMilestones\(/)
+  assert.match(draft, /paymentTerms: refreshPayments\(/)
   assert.match(tab, /documentsComplete && estimateUsesCurrentSettings\(currentProject\.value, value\)/)
   assert.match(tab, /window\.addEventListener\('storage', handleWorkspaceStorageChange\)/)
   assert.match(tab, /window\.addEventListener\('slogi:professional-state', handleProfessionalStateChange\)/)
@@ -81,9 +79,9 @@ test('repair documents are generated, editable, exportable and responsive', () =
   assert.match(modal, /activeTab\.value === 'repair-documents'/)
   assert.match(modal, /await repairDocumentsTab\.value\.saveDocuments\(\)/)
   assert.match(modal, /modalError\.value = propertyErrorMessage\(reason, 'Не удалось сохранить документы ремонта\.'\)/)
-  assert.match(css, /\.repair-document-workspace \{[^}]*overflow: hidden/)
-  assert.match(css, /@media \(max-width: 620px\)[\s\S]*\.repair-document-setup \{ grid-template-columns: 1fr 1fr/)
-  assert.match(css, /\.repair-estimate-row, \.repair-estimate-new-row \{ grid-template-columns: 1fr;/)
+  assert.match(tab, /\.repair-file-list \{[^}]*grid-template-rows: repeat\(5, minmax\(56px, 1fr\)\)/)
+  assert.match(tab, /@media \(max-width: 700px\)[\s\S]*\.repair-file \{ grid-template-columns: minmax\(0, 1fr\) auto/)
+  assert.match(tab, /@media \(max-width: 420px\)[\s\S]*\.repair-editor-row \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/)
 })
 
 test('repair documents use the full card width without the current stage sidebar', () => {
@@ -98,11 +96,11 @@ test('repair documents use the full card width without the current stage sidebar
 })
 
 test('repair document typography matches the rest of the property card', () => {
-  const css = read('frontend/app/assets/css/main.css')
+  const tab = read('frontend/app/components/PropertyRepairStageTab.vue')
+  const fields = read('frontend/app/components/RepairDocumentField.vue')
 
-  assert.match(css, /\.repair-document-setup label > span,[^}]*font-size: 12px/)
-  assert.match(css, /\.repair-document-setup input,[^}]*font-size: 13px/)
-  assert.match(css, /\.repair-document-tab span \{ font-size: 13px;/)
-  assert.match(css, /\.repair-document-tab small \{ font-size: 11px;/)
-  assert.match(css, /\.repair-document-empty \{[^}]*font-size: 14px/)
+  assert.match(tab, /\.repair-file__name \{[^}]*font-size: 17px/)
+  assert.match(tab, /\.repair-file__name small \{[^}]*font-size: 13px/)
+  assert.match(tab, /\.repair-popup__header h4 \{[^}]*font-weight: 400/)
+  assert.match(fields, /\.repair-editor-field > span \{[^}]*font-size: 13px/)
 })

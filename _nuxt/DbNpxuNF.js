@@ -1,0 +1,1 @@
+import{J as e,M as t,T as n,rt as r}from"./BTvKuPs4.js";import{f as i,u as a}from"./D7Ie5ZGA.js";var o=t({__name:`available-spaces.html`,async setup(t){let o,s,c=i();return[o,s]=r(()=>a({path:`/in-work.html`,query:c.query},{replace:!0})),await o,s(),(t,r)=>(e(),n(`span`))}});export{o as default};

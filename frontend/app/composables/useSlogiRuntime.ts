@@ -14,6 +14,7 @@ export function useSlogiRuntime() {
       proposal: window.SlogiProposalStage,
       approval: window.SlogiApprovalStage,
       repair: window.SlogiRepairStage,
+      repairEstimateCatalog: window.SlogiRepairEstimateCatalog,
       repairEstimate: window.SlogiRepairEstimate,
       repairDocumentsXlsx: window.SlogiRepairDocumentsXlsx,
       proposalDocument: window.SlogiProposalDocument,
