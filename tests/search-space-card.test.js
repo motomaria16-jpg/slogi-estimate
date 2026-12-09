@@ -57,6 +57,24 @@ test('take-to-work is allowed only for an inside, free, top-35 and exactly compl
   assert.equal(card.canTakeToWork,true);assert.deepEqual(card.eligibility.reasons,[]);
 });
 
+test('accompaniment treats an explicit answer about the ceiling as complete without a measurement',()=>{
+  const saved=ready({listingUrl:'',ceilingHeight:null,ceilingHeightConfirmed:'yes',repair:'concrete'});
+  assert.deepEqual(model.accompanimentMissingFields(saved),[]);
+  assert.equal(model.evaluate(saved).canTakeToWork,false);
+  assert.equal(model.normalize(saved).repair,'none');
+  assert.deepEqual(model.accompanimentMissingFields({...saved,ceilingHeightConfirmed:'unknown'}),['ceilingHeight']);
+});
+
+test('accompaniment accepts negative answers and skips cluster and window details when inapplicable',()=>{
+  const outside=ready({
+    cluster:{status:'outside'},competitive:{},areaConfirmed:'no',
+    hasWindows:'no',windowsOpen:'unknown',separateEntrance:'no',ceilingHeight:null,ceilingHeightConfirmed:'no'
+  });
+  assert.deepEqual(model.accompanimentMissingFields(outside),[]);
+  assert.deepEqual(model.accompanimentMissingFields({...outside,rentMonthly:0,area:null}),['rentMonthly','area']);
+  assert.deepEqual(model.accompanimentMissingFields({...outside,cluster:{status:'not_computed'}}),['clusterMembership']);
+});
+
 test('an existing SLOGI center and unknown occupancy both block take-to-work',()=>{
   const occupied=model.evaluate(ready({cluster:{id:'tverskoy',name:'Тверской',status:'inside',hasSlogiCenter:true,centerDetails:'Центр на Тверской'}}));
   assert.equal(occupied.eligible,false);assert.ok(occupied.reasons.includes('cluster_occupied'));

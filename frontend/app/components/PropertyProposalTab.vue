@@ -2,7 +2,7 @@
 import { formatDate, projectWork } from '~/utils/format'
 
 const props = defineProps<{ project: any }>()
-const emit = defineEmits<{ changed: [project: any]; approval: [project: any] }>()
+const emit = defineEmits<{ changed: [project: any]; started: [project: any]; approval: [project: any] }>()
 const { api } = useSlogiRuntime()
 const { show } = useToast()
 const busy = ref(false)
@@ -10,6 +10,10 @@ const terms = reactive({ rentFreeDays: null as number | null, baseRentRate: null
 const proposal = computed(() => api()?.proposal?.proposalOf(props.project) || {})
 const contact = computed(() => projectWork(props.project).landlordContact || {})
 const documentReady = computed(() => ['prepared', 'sent'].includes(proposal.value.status) && Boolean(proposal.value.docxName))
+const canPrepare = computed(() => {
+  const value = api()
+  return Boolean(value && (value.proposal.isProposalProject(props.project) || value.calendar.canStartProposal?.(props.project)))
+})
 
 function runtime() {
   const value = api()
@@ -34,28 +38,41 @@ function fail(reason: unknown) { show(reason instanceof Error ? reason.message :
 
 async function prepare() {
   const runtime = api()
-  if (!runtime || busy.value) return
+  if (!runtime || !canPrepare.value || busy.value) return
   busy.value = true
   try {
     const checked = runtime.proposal.validateTerms(terms)
     if (!checked.valid) throw new Error(checked.errors[0])
-    const fields = runtime.proposalDocument.buildFields(props.project, checked.terms)
-    const response = await fetch('/legacy/KP_Slogi_template.docx')
-    if (!response.ok) throw new Error('Исходный Word-шаблон КП не найден.')
-    const blob = await runtime.proposalDocument.docxBlob(await response.arrayBuffer(), fields, window.OfficeZip)
-    const docxName = `${safe(`КП ${props.project.address || props.project.id}`)}.docx`
-    await runtime.workflow.saveAttachment(props.project.id, 'proposal-docx', blob, docxName)
-    const current = runtime.phase0.projectRepository.get(props.project.id)
-    const saved = runtime.phase0.projectRepository.mutate(props.project.id, (project: any) => runtime.proposal.prepare(project, {
+    const repository = runtime.phase0.projectRepository
+    const current = repository.get(props.project.id)
+    if (!current) throw new Error('Помещение не найдено.')
+    const shouldStart = !runtime.proposal.isProposalProject(current)
+    if (shouldStart && !runtime.calendar.canStartProposal?.(current)) {
+      throw new Error('Для подготовки КП завершите просмотр и добавьте фото и видео.')
+    }
+    const source = shouldStart ? runtime.calendar.startProposal(current, {
+      operationId: runtime.pro.uid('proposal'),
+      proposalId: `proposal-${current.id}`,
+      actorId: runtime.pro.actor().id
+    }) : current
+    const fields = runtime.proposalDocument.buildFields(source, checked.terms)
+    const docxName = `${safe(`КП ${source.address || source.id}`)}.docx`
+    const prepared = runtime.proposal.prepare(source, {
       ...checked.terms,
       emailSubject: terms.emailSubject,
       emailBody: terms.emailBody,
       docxName,
       docxAttachmentType: 'proposal-docx',
       leaseName: 'Типовой договор аренды.docx'
-    }), current.phase0.revision, 'proposal-prepare')
-    runtime.pro.upsert('documentVersions', { id: `proposal-${props.project.id}`, projectId: props.project.id, type: 'КП', name: docxName, version: 'v1', status: 'Актуальный', comment: 'DOCX сформирован из корпоративного шаблона' }, 'proposal-docx-prepared')
-    emit('changed', saved)
+    })
+    const response = await fetch('/legacy/KP_Slogi_template.docx')
+    if (!response.ok) throw new Error('Исходный Word-шаблон КП не найден.')
+    const blob = await runtime.proposalDocument.docxBlob(await response.arrayBuffer(), fields, window.OfficeZip)
+    await runtime.workflow.saveAttachment(source.id, 'proposal-docx', blob, docxName)
+    const saved = repository.mutate(source.id, () => prepared, current.phase0.revision, 'proposal-prepare')
+    runtime.pro.upsert('documentVersions', { id: `proposal-${source.id}`, projectId: source.id, type: 'КП', name: docxName, version: 'v1', status: 'Актуальный', comment: 'DOCX сформирован из корпоративного шаблона' }, 'proposal-docx-prepared')
+    if (shouldStart) emit('started', saved)
+    else emit('changed', saved)
     show('Коммерческое предложение подготовлено в Word.')
   } catch (reason) { fail(reason) }
   finally { busy.value = false }
@@ -117,7 +134,7 @@ async function markSent() {
       <label class="form-row"><b>Базовая арендная ставка, ₽/м²/мес.</b><input v-model.number="terms.baseRentRate" type="number" min="0" step="0.01" /></label>
       <label class="form-row"><b>Ставка на льготный период, ₽/м²/мес.</b><input v-model.number="terms.discountRentRate" type="number" min="0" step="0.01" /></label>
       <label class="form-row"><b>Срок льготного периода, дней</b><input v-model.number="terms.discountPeriodDays" type="number" min="0" /></label>
-      <div class="card-actions"><button class="button primary" :disabled="busy" @click="prepare">{{ documentReady ? 'Обновить КП' : 'Подготовить КП' }}</button></div>
+      <div class="card-actions"><button class="button primary" :disabled="!canPrepare || busy" @click="prepare">{{ documentReady ? 'Обновить КП' : 'Подготовить КП' }}</button></div>
     </section>
 
     <section class="form-card proposal-package">

@@ -35,7 +35,7 @@ const emit = defineEmits<{ resolve: [] }>()
           <label class="form-row"><b>Окна есть</b><TriStateField v-model="form.hasWindows" include-unknown /></label>
           <label class="form-row"><b>Окна открываются</b><TriStateField v-model="form.windowsOpen" include-unknown /></label>
           <label class="form-row"><b>Высота потолков, м</b><div class="row-control"><input v-model.number="form.ceilingHeight" type="number" min="0" step="0.1" /><TriStateField v-model="form.ceilingHeightConfirmed" /></div></label>
-          <label class="form-row"><b>Ремонт</b><select v-model="form.repair"><option value="">Не указано</option><option value="concrete">Бетон</option><option value="rough">Черновой</option><option value="finished">Чистовой</option></select></label>
+          <label class="form-row"><b>Ремонт</b><select v-model="form.repair"><option value="">Не указано</option><option value="none">Бетон</option><option value="rough">Черновой</option><option value="finished">Чистовой</option></select></label>
         </div>
       </section>
     </div>

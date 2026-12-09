@@ -55,7 +55,7 @@
 
   function repair(value){
     const normalized=key(value);
-    if(['none','no','нет','без ремонта','отсутствует'].includes(normalized))return'none';
+    if(['none','concrete','бетон','no','нет','без ремонта','отсутствует'].includes(normalized))return'none';
     if(['rough','shell','черновой','черновая','черновая отделка'].includes(normalized))return'rough';
     if(['finished','finish','чистовой','чистовая','чистовая отделка','готовый'].includes(normalized))return'finished';
     return'unknown';
@@ -185,6 +185,27 @@
     return value&&typeof value==='object'?value[property]:undefined;
   }
 
+  function accompanimentMissingFields(input={}){
+    const card=normalizeCore(input);
+    const inCluster=card.cluster.matched;
+    const required={
+      address:Boolean(card.address),
+      rentMonthly:card.rentMonthly!=null,
+      area:card.area!=null,
+      clusterMembership:inCluster||card.cluster.status==='outside',
+      clusterName:!inCluster||Boolean(card.cluster.name||card.cluster.id),
+      clusterOccupancy:!inCluster||card.cluster.hasSlogiCenter!=null,
+      clusterRank:!inCluster||card.competitive.rank>=1,
+      competitiveAverage:!inCluster||card.competitive.averageRentPerSqm!=null,
+      separateEntrance:card.separateEntrance!=='unknown',
+      hasWindows:card.hasWindows!=='unknown',
+      windowsOpen:card.hasWindows!=='yes'||card.windowsOpen!=='unknown',
+      ceilingHeight:card.ceilingHeight!=null||card.ceilingHeightConfirmed!=='unknown',
+      repair:REPAIR_OPTIONS.includes(card.repair),
+    };
+    return Object.keys(required).filter(field=>!required[field]);
+  }
+
   function evaluate(input={}){
     const card=normalizeCore(input);
     const required={
@@ -234,5 +255,6 @@
     CLUSTER_STATUSES,
     normalize,
     evaluate,
+    accompanimentMissingFields,
   };
 });

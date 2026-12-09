@@ -24,8 +24,11 @@ const legacyScripts = [
   'proposal-document.js'
 ]
 
-function loadScript(file: string) {
-  const source = `/legacy/${file}`
+const versionedScripts = new Set(['search-space-card.js', 'phase0-services.js', 'work-calendar.js'])
+
+function loadScript(file: string, buildId: string) {
+  const version = versionedScripts.has(file) ? `?build=${encodeURIComponent(buildId)}` : ''
+  const source = `/legacy/${file}${version}`
   const existing = document.querySelector<HTMLScriptElement>(`script[data-slogi-legacy="${file}"]`)
   if (existing?.dataset.loaded === 'true') return Promise.resolve()
   return new Promise<void>((resolve, reject) => {
@@ -43,13 +46,14 @@ function loadScript(file: string) {
 }
 
 export default defineNuxtPlugin((nuxtApp) => {
+  const buildId = useRuntimeConfig().app.buildId
   const ready = useState<boolean>('slogi-runtime-ready', () => false)
   const error = useState<string>('slogi-runtime-error', () => '')
 
   nuxtApp.hook('app:mounted', async () => {
     try {
       for (const scriptFile of legacyScripts) {
-        await loadScript(scriptFile)
+        await loadScript(scriptFile, buildId)
       }
       ready.value = true
       window.dispatchEvent(new CustomEvent('slogi:runtime-ready'))

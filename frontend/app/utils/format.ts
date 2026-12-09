@@ -71,8 +71,28 @@ const WORKFLOW_STARTED_STATUSES = new Set([
   'rejected'
 ])
 
-export function workflowTabReady(project: any, evaluate?: (card: any) => any) {
-  const card = projectCard(project)
+export function propertyObjectData(source: any) {
+  const raw = source?.phase0 ? projectCard(source) : source || {}
+  return {
+    ...raw,
+    id: source?.id || raw.id,
+    source: source?.phase0?.source || source?.source || raw.source || 'manual',
+    listingUrl: listingUrlOf(source, raw),
+    address: source?.address || raw.address || '',
+    geo: raw.geo || { lat: source?.latitude, lng: source?.longitude },
+    cluster: raw.cluster || {
+      id: source?.clusterId || '',
+      name: source?.clusterName || '',
+      status: source?.clusterId || source?.clusterName ? 'inside' : 'not_computed'
+    },
+    competitive: raw.competitive || {},
+    rentMonthly: raw.rentMonthly ?? source?.rentMonthly ?? source?.phase0?.rent?.amount,
+    area: raw.area ?? source?.area,
+    ceilingHeight: raw.ceilingHeight ?? source?.ceilingHeight
+  }
+}
+
+export function workflowTabReady(project: any, missingFields?: (card: any) => string[]) {
   const work = projectWork(project)
   const contact = work?.landlordContact && typeof work.landlordContact === 'object'
     ? Object.values(work.landlordContact).some(value => Boolean(String(value || '').trim()))
@@ -84,20 +104,7 @@ export function workflowTabReady(project: any, evaluate?: (card: any) => any) {
     || Boolean(work?.proposal || work?.approval || work?.rejection || work?.repair)
   if (workflowStarted) return true
 
-  let eligibility = card?.eligibility
-  if (typeof evaluate === 'function') {
-    try { eligibility = evaluate(card) }
-    catch { /* fall back to the persisted canonical eligibility */ }
-  }
-  const checks = eligibility?.checks || {}
-  if (checks.requiredComplete !== true) return false
-
-  // «Сопровождение» зависит от полноты карточки, а не от результата
-  // бизнес-оценки. Объект вне кластера, занятый кластер или место ниже
-  // ТОП-35 — это заполненные отрицательные значения, а не пропуски.
-  const unresolved = new Set(Array.isArray(eligibility?.reasons) ? eligibility.reasons : [])
-  return !['cluster_not_confirmed', 'cluster_occupancy_unknown', 'cluster_rank_unknown']
-    .some(reason => unresolved.has(reason))
+  return missingFields?.(propertyObjectData(project)).length === 0
 }
 
 export function proposalTabReady(project: any) {

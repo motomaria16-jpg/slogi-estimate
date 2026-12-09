@@ -66,7 +66,8 @@
     let kind=text(source.kind||source.mediaType||(!type.includes('/')?type:'')).toLowerCase();
     if(['image','picture'].includes(kind)||mimeType.toLowerCase().startsWith('image/'))kind='photo';
     if(kind==='movie'||mimeType.toLowerCase().startsWith('video/'))kind='video';
-    const status=source.status==='uploaded'||source.uploadStatus==='uploaded'||source.uploaded===true?'uploaded':text(source.status||source.uploadStatus)||'pending';
+    const rawStatus=text(source.status||source.uploadStatus);
+    const status=rawStatus==='removed'?'removed':source.status==='uploaded'||source.uploadStatus==='uploaded'||source.uploaded===true?'uploaded':rawStatus||'pending';
     return Object.assign({},clone(source),{
       id:text(source.id)||`attachment-${index+1}`,
       kind,
@@ -340,12 +341,30 @@
     return record(state,'removeAttachment',at,attachmentId);
   }
 
+  function completedViewingForProposal(work){
+    const viewings=Array.isArray(work?.viewings)?work.viewings:[];
+    const viewingId=text(work?.pipeline?.viewingId);
+    const linked=viewingId?viewings.find(viewing=>text(viewing?.id)===viewingId):null;
+    if(linked)return linked.status==='completed'?linked:null;
+    return viewings.slice().reverse().find(viewing=>viewing?.status==='completed')||null;
+  }
+
+  function proposalMedia(work){
+    const viewing=completedViewingForProposal(work);
+    const uploaded=(Array.isArray(viewing?.attachments)?viewing.attachments:[]).map(normalizeAttachment).filter(item=>item.status==='uploaded');
+    return {hasPhoto:uploaded.some(item=>item.kind==='photo'),hasVideo:uploaded.some(item=>item.kind==='video')};
+  }
+
+  function canStartProposal(project){
+    if(pipelineStatus(project)!=='viewing_completed')return false;
+    const {hasPhoto,hasVideo}=proposalMedia(project?.phase0?.spaceCard?.work);
+    return hasPhoto&&hasVideo;
+  }
+
   function startProposal(project,command={},context={}){
     const state=prepare(project,command);if(state.replayed)return state.project;
     if(state.status!=='viewing_completed')throw new WorkCalendarError('Proposal can start only after a completed viewing.','VIEWING_NOT_COMPLETED',{status:state.status});
-    const completedViewing=state.work.viewings.find(item=>item.id===text(state.work.pipeline&&state.work.pipeline.viewingId))||state.work.viewings.slice().reverse().find(item=>item.status==='completed');
-    const uploaded=completedViewing&&Array.isArray(completedViewing.attachments)?completedViewing.attachments.filter(item=>item&&item.status==='uploaded'):[];
-    const hasPhoto=uploaded.some(item=>item.kind==='photo'),hasVideo=uploaded.some(item=>item.kind==='video');
+    const {hasPhoto,hasVideo}=proposalMedia(state.work);
     if(!hasPhoto||!hasVideo)throw new WorkCalendarError('At least one uploaded photo and one uploaded video are required.','VIEWING_MEDIA_REQUIRED',{hasPhoto,hasVideo});
     const at=nowIso(context.now);state.work.activeViewingId=null;
     setPipeline(state,'proposal_started',at,{proposalId:text(command.proposalId),proposalStartedAt:at,proposalStartedById:text(command.actorId),viewingId:state.work.pipeline.viewingId||null});
@@ -416,6 +435,6 @@
   return{
     TIME_ZONE,DEFAULT_DURATION_MINUTES,DEFAULT_REMINDER_MINUTES,PIPELINE_STATUSES,TERMINAL_STATUSES,VIEWING_STATUSES,REJECTION_REASONS,
     WorkCalendarError,WorkCalendarService,createService,moscowLocalToIso,formatInMoscow,normalizeWork,normalizeProject,pipelineStatus,isInWork,listInWork,
-    hasOperation,findOverlaps,getInAppReminders,acknowledgeReminder,markContacted,schedule,reschedule,cancel,reject,complete,removeAttachment,startProposal
+    hasOperation,findOverlaps,getInAppReminders,acknowledgeReminder,markContacted,schedule,reschedule,cancel,reject,complete,removeAttachment,canStartProposal,startProposal
   };
 });

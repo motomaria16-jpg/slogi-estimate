@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { approvalTabReady, listingUrlOf, proposalTabReady, repairTabsReady, workflowTabReady } from '~/utils/format'
+import { approvalTabReady, listingUrlOf, pipelineStatus, propertyObjectData, proposalTabReady, repairTabsReady, workflowTabReady } from '~/utils/format'
 
 type PropertyTab = 'object' | 'workflow' | 'proposal' | 'approval' | 'repair-documents' | 'repair-process' | 'repair-handover'
 
@@ -17,7 +17,13 @@ const saving = ref(false)
 const modalError = ref('')
 const project = computed(() => state.value.projectId ? projects.value.find(item => String(item.id) === String(state.value.projectId)) || null : null)
 const hasLeftSearch = computed(() => Boolean(project.value && api()?.phase0?.spaceLifecycle?.hasLeftSearch?.(project.value)))
-const canOpenProposal = computed(() => Boolean(project.value && proposalTabReady(project.value)))
+const canOpenProposal = computed(() => {
+  if (!project.value) return false
+  if (pipelineStatus(project.value) === 'viewing_completed') {
+    return api()?.calendar?.canStartProposal?.(project.value) ?? proposalTabReady(project.value)
+  }
+  return proposalTabReady(project.value)
+})
 const canOpenApproval = computed(() => Boolean(project.value && approvalTabReady(project.value)))
 const canOpenRepairDocuments = computed(() => Boolean(project.value && (api()?.repair?.canOpenStage?.(project.value, 'documents') ?? repairTabsReady(project.value))))
 const canOpenRepairProcess = computed(() => Boolean(project.value && api()?.repair?.canOpenStage?.(project.value, 'repair')))
@@ -26,14 +32,36 @@ const canOpenRepair = computed(() => canOpenRepairDocuments.value)
 const canOpenWorkflow = computed(() => Boolean(
   project.value
     && hasLeftSearch.value
-    && workflowTabReady(project.value, import.meta.client ? window.SlogiSearchSpaceCard?.evaluate : undefined)
+    && workflowTabReady(project.value, api()?.spaceCard?.accompanimentMissingFields)
 ))
+const workflowFieldLabels: Record<string, string> = {
+  address: 'адрес',
+  rentMonthly: 'аренда в месяц',
+  area: 'площадь',
+  clusterMembership: 'входит ли помещение в кластер',
+  clusterName: 'название кластера',
+  clusterOccupancy: 'наличие объекта СЛОГИ в кластере',
+  clusterRank: 'место в рейтинге',
+  competitiveAverage: 'средняя ставка в кластере',
+  separateEntrance: 'входная группа',
+  hasWindows: 'наличие окон',
+  windowsOpen: 'открываются ли окна',
+  ceilingHeight: 'высота потолков или ответ «Да»/«Нет»',
+  repair: 'тип ремонта'
+}
+const workflowHint = computed(() => {
+  if (!ready.value || state.value.context !== 'in-work' || canOpenWorkflow.value) return ''
+  const missing = api()?.spaceCard?.accompanimentMissingFields?.(objectCardDraft()) as string[] | undefined
+  if (!missing) return ''
+  if (!missing.length) return 'Сохраните карточку, чтобы открыть сопровождение.'
+  return `Для сопровождения заполните: ${missing.map(field => workflowFieldLabels[field]).join(', ')}.`
+})
 const canAgreeApproval = computed(() => Boolean(project.value && api()?.approval?.canAgree?.(project.value)))
 const canAgreeRepairDocuments = computed(() => activeTab.value === 'repair-documents' && repairDocumentsReady.value)
 const listingUrl = computed(() => listingUrlOf(form.listingUrl, project.value, state.value.draft))
 const propertyTabs = computed(() => [
   { key: 'object', label: 'Объект', enabled: true, hint: '' },
-  { key: 'workflow', label: 'Сопровождение', enabled: canOpenWorkflow.value, hint: 'Доступно после заполнения и сохранения всех данных об объекте' },
+  { key: 'workflow', label: 'Сопровождение', enabled: canOpenWorkflow.value, hint: 'Доступно после сохранения данных во вкладке «Объект»' },
   { key: 'proposal', label: 'КП', enabled: canOpenProposal.value, hint: 'Доступно после завершения просмотра и добавления фото и видео' },
   { key: 'approval', label: 'Согласование', enabled: canOpenApproval.value, hint: 'Доступно после отправки КП' }
 ] as { key: PropertyTab; label: string; enabled: boolean; hint: string }[])
@@ -68,28 +96,15 @@ function propertyErrorMessage(reason: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
-function cardFrom(source: any) {
-  const runtime = api()
-  const raw = source?.phase0 ? source.phase0.spaceCard || {} : source || {}
-  const card = runtime?.phase0 && window.SlogiSearchSpaceCard ? window.SlogiSearchSpaceCard.normalize({
-    ...raw,
-    id: source?.id || raw.id,
-    source: source?.phase0?.source || source?.source || raw.source || 'manual',
-    listingUrl: listingUrlOf(source, raw),
-    address: source?.address || raw.address || '',
-    geo: raw.geo || { lat: source?.latitude, lng: source?.longitude },
-    cluster: raw.cluster || { id: source?.clusterId || '', name: source?.clusterName || '', status: source?.clusterId || source?.clusterName ? 'inside' : 'not_computed', hasSlogiCenter: null },
-    competitive: raw.competitive || {},
-    rentMonthly: raw.rentMonthly ?? source?.rentMonthly ?? source?.phase0?.rent?.amount,
-    area: raw.area ?? source?.area,
-    ceilingHeight: raw.ceilingHeight ?? source?.ceilingHeight
-  }) : raw
-  return card
+function clusterMembership(status: unknown) {
+  if (status === 'inside' || status === 'address') return 'yes'
+  return status === 'outside' ? 'no' : 'unknown'
 }
 
 function resetForm() {
   const source = project.value || state.value.draft || {}
-  const card = cardFrom(source)
+  const data = propertyObjectData(source)
+  const card = api()?.spaceCard?.normalize(data) ?? data
   Object.keys(form).forEach(key => delete form[key])
   Object.assign(form, {
     id: source.id || '',
@@ -103,7 +118,7 @@ function resetForm() {
     longitude: card.geo?.lng ?? source.longitude ?? null,
     clusterId: card.cluster?.id || source.clusterId || '',
     clusterName: card.cluster?.name || source.clusterName || '',
-    clusterInside: card.cluster?.status === 'inside' ? 'yes' : card.cluster?.status === 'outside' ? 'no' : 'unknown',
+    clusterInside: clusterMembership(card.cluster?.status),
     hasSlogiCenter: card.cluster?.hasSlogiCenter === true ? 'yes' : card.cluster?.hasSlogiCenter === false ? 'no' : 'unknown',
     clusterRank: card.competitive?.rank ?? null,
     averageRentPerSqm: card.competitive?.averageRentPerSqm ?? null,
@@ -115,7 +130,7 @@ function resetForm() {
     windowsOpen: card.windowsOpen || 'unknown',
     ceilingHeight: card.ceilingHeight ?? source.ceilingHeight ?? null,
     ceilingHeightConfirmed: card.ceilingHeightConfirmed || 'unknown',
-    repair: card.repair || '',
+    repair: card.repair === 'unknown' ? '' : card.repair || '',
     work: card.work || {}
   })
 }
@@ -171,7 +186,7 @@ async function resolveAddress() {
     form.longitude = result.geo?.lng ?? null
     form.clusterId = result.cluster?.id || ''
     form.clusterName = result.cluster?.name || ''
-    form.clusterInside = result.cluster?.status === 'inside' ? 'yes' : 'no'
+    form.clusterInside = clusterMembership(result.cluster?.status)
     form.hasSlogiCenter = result.cluster?.hasSlogiCenter === true ? 'yes' : result.cluster?.hasSlogiCenter === false ? 'no' : 'unknown'
     form.clusterRank = result.competitive?.rank ?? null
     form.averageRentPerSqm = result.competitive?.averageRentPerSqm ?? null
@@ -179,30 +194,34 @@ async function resolveAddress() {
   } catch (reason) { modalError.value = propertyErrorMessage(reason, 'Не удалось определить адрес.') }
 }
 
-function saveDraft() {
+function objectCardDraft() {
   const existing = project.value
   return {
-    spaceCard: {
-      ...(existing?.phase0?.spaceCard || {}),
-      id: existing?.id || form.id,
-      source: form.source,
-      listingUrl: form.listingUrl,
-      address: form.address,
-      geo: { lat: form.latitude, lng: form.longitude, resolutionSource: 'manual' },
-      cluster: { id: form.clusterId || form.clusterName, name: form.clusterName, status: form.clusterInside === 'yes' ? 'inside' : form.clusterInside === 'no' ? 'outside' : 'not_computed', matched: form.clusterInside === 'yes', hasSlogiCenter: form.hasSlogiCenter === 'yes' ? true : form.hasSlogiCenter === 'no' ? false : null, resolutionSource: 'manual' },
-      competitive: { rank: form.clusterRank, rating: form.clusterRank, isTop35: form.clusterRank == null ? null : Number(form.clusterRank) <= 35, averageRentPerSqm: form.averageRentPerSqm, resolutionSource: 'manual' },
-      rentMonthly: form.rentMonthly,
-      area: form.area,
-      areaConfirmed: form.areaConfirmed,
-      areaConfirmedSource: 'manual',
-      separateEntrance: form.separateEntrance,
-      hasWindows: form.hasWindows,
-      windowsOpen: form.windowsOpen,
-      ceilingHeight: form.ceilingHeight,
-      ceilingHeightConfirmed: form.ceilingHeightConfirmed,
-      repair: form.repair,
-      work: form.work
-    },
+    ...(existing?.phase0?.spaceCard || {}),
+    id: existing?.id || form.id,
+    source: form.source,
+    listingUrl: form.listingUrl,
+    address: form.address,
+    geo: { lat: form.latitude, lng: form.longitude, resolutionSource: 'manual' },
+    cluster: { id: form.clusterId || form.clusterName, name: form.clusterName, status: form.clusterInside === 'yes' ? 'inside' : form.clusterInside === 'no' ? 'outside' : 'not_computed', matched: form.clusterInside === 'yes', hasSlogiCenter: form.hasSlogiCenter === 'yes' ? true : form.hasSlogiCenter === 'no' ? false : null, resolutionSource: 'manual' },
+    competitive: { rank: form.clusterRank, rating: form.clusterRank, isTop35: form.clusterRank == null ? null : Number(form.clusterRank) <= 35, averageRentPerSqm: form.averageRentPerSqm, resolutionSource: 'manual' },
+    rentMonthly: form.rentMonthly,
+    area: form.area,
+    areaConfirmed: form.areaConfirmed,
+    areaConfirmedSource: 'manual',
+    separateEntrance: form.separateEntrance,
+    hasWindows: form.hasWindows,
+    windowsOpen: form.windowsOpen,
+    ceilingHeight: form.ceilingHeight,
+    ceilingHeightConfirmed: form.ceilingHeightConfirmed,
+    repair: form.repair,
+    work: form.work
+  }
+}
+
+function saveDraft() {
+  return {
+    spaceCard: objectCardDraft(),
     listingUrl: form.listingUrl,
     canonicalUrl: form.listingUrl,
     externalId: form.externalId,
@@ -249,7 +268,7 @@ async function save() {
     if (state.value.context === 'in-work' && !value.phase0.spaceLifecycle.hasLeftSearch(saved)) {
       state.value.projectId = saved.id
       refresh()
-      saved = value.phase0.phase0Service.takeSpaceIntoWork(saved.id)
+      saved = value.phase0.phase0Service.takeSpaceIntoWork(saved.id, { useSavedContext: true })
     }
     state.value.projectId = saved.id
     state.value.draft = undefined
@@ -296,13 +315,19 @@ function agreeRepairDocuments() { return repairDocumentsTab.value?.agreeDocument
         <AppLoading v-if="!ready" />
         <PropertyObjectTab v-else-if="activeTab === 'object'" v-model="form" @resolve="resolveAddress" />
         <PropertyWorkflowTab v-else-if="activeTab === 'workflow' && project" :project="project" @changed="changed" @proposal="toProposal" />
-        <PropertyProposalTab v-else-if="activeTab === 'proposal' && project" :project="project" @changed="changed" @approval="toApproval" />
+        <PropertyProposalTab v-else-if="activeTab === 'proposal' && project" :project="project" @changed="changed" @started="toProposal" @approval="toApproval" />
         <PropertyApprovalTab v-else-if="activeTab === 'approval' && project" ref="approvalTab" :project="project" @changed="changed" @decision="approvalDecision" />
         <PropertyRepairStageTab v-else-if="activeTab === 'repair-documents' && project" ref="repairDocumentsTab" :project="project" section="documents" @changed="changed" @ready="repairDocumentsReady = $event" @agreed="repairDocumentsDecision" />
         <PropertyRepairStageTab v-else-if="activeTab === 'repair-process' && project" :project="project" section="repair" @changed="changed" />
         <PropertyRepairStageTab v-else-if="activeTab === 'repair-handover' && project" :project="project" section="handover" @changed="changed" />
       </div>
-      <footer class="property-footer" :class="{ 'property-footer--repair-documents': activeTab === 'repair-documents' }"><button v-if="activeTab === 'approval'" class="button accent" :disabled="!canAgreeApproval" @click="agreeApproval">Согласовано</button><button v-if="activeTab === 'repair-documents'" class="button accent" :disabled="!canAgreeRepairDocuments" @click="agreeRepairDocuments">Документы согласованы</button><button class="button" @click="close">Отменить</button><button class="button primary" :disabled="saving" @click="save">Сохранить</button></footer>
+      <footer class="property-footer" :class="{ 'property-footer--repair-documents': activeTab === 'repair-documents', 'property-footer--with-hint': activeTab === 'object' && workflowHint }">
+        <p v-if="activeTab === 'object' && workflowHint" class="property-workflow-hint" aria-live="polite">{{ workflowHint }}</p>
+        <button v-if="activeTab === 'approval'" class="button accent" :disabled="!canAgreeApproval" @click="agreeApproval">Согласовано</button>
+        <button v-if="activeTab === 'repair-documents'" class="button accent" :disabled="!canAgreeRepairDocuments" @click="agreeRepairDocuments">Документы согласованы</button>
+        <button class="button" @click="close">Отменить</button>
+        <button class="button primary" :disabled="saving" @click="save">Сохранить</button>
+      </footer>
       <AppToast scope="dialog" />
     </div>
   </dialog>

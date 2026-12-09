@@ -180,6 +180,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .property-form-alert > button { flex: 0 0 auto; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #8f4439; font-size: 21px; line-height: 1; cursor: pointer; }
 .property-form-alert > button:hover { background: rgba(143, 68, 57, .1); color: #71342d; }
 .property-footer { display: flex; justify-content: flex-end; gap: 7px; min-height: 52px; padding: 6px 10px; border-top: 1px solid var(--line); background: var(--surface); }.property-footer .button { min-width: 128px; }
+.property-workflow-hint { align-self: center; margin: 0 auto 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  .property-footer--with-hint { flex-wrap: wrap; }
+  .property-workflow-hint { flex-basis: 100%; }
+}
 
 .inline-data-strip { display: grid; grid-template-columns: minmax(330px, 1.6fr) auto minmax(230px, 1fr); align-items: end; gap: 7px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 15px; background: white; }.inline-data-strip label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px; }.inline-data-strip label span { color: var(--ink); font-size: 13px; font-weight: 400; white-space: nowrap; }.inline-data-strip input { min-width: 0; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; }
 .object-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 8px; }.form-card { padding: 8px 10px; border: 1px solid var(--line); border-radius: 15px; background: white; }.form-card.full { grid-column: 1 / -1; }.form-card > h3, .card-heading h3 { margin: 0; color: var(--ink); font-size: 18px; font-weight: 400; }.form-card > h3 { display: flex; align-items: center; gap: 8px; min-height: 31px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }.form-card > h3 span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: #f1eee7; color: #295c61; font-size: 11px; font-weight: 500; }

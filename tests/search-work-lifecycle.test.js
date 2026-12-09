@@ -63,6 +63,17 @@ test('terminal work states never leak back into search or the active work list',
   assert.equal(h.api.spaceLifecycle.hasLeftSearch(proposal),true);
 });
 
+test('adding a property directly into work preserves the saved cluster answer',()=>{
+  const initial=readyProject();
+  Object.assign(initial.phase0.spaceCard.cluster,{status:'outside',matched:false,resolutionSource:'manual'});
+  const h=harness([initial]);
+  const saved=h.api.phase0Service.takeSpaceIntoWork(initial.id,{useSavedContext:true});
+  assert.equal(saved.phase0.spaceCard.cluster.status,'outside');
+  assert.equal(saved.phase0.spaceCard.cluster.matched,false);
+  assert.equal(saved.clusterName,initial.clusterName);
+  assert.deepEqual(cardModel.accompanimentMissingFields(saved.phase0.spaceCard),[]);
+});
+
 test('search list, map and background geocoding share the search-candidate selector and rerender on storage events',()=>{
   assert.match(workspaceSource,/function searchableFeedListings\(\)/);
   assert.match(workspaceSource,/function eligibleStoredProjects\(\)/);

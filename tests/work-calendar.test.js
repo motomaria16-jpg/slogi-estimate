@@ -128,9 +128,28 @@ test('removeAttachment tombstones only matching metadata and is idempotent by op
   assert.deepEqual(attachments.map(item=>[item.id,item.status]),[['photo-1','removed'],['video-1','uploaded']]);
   assert.equal(attachments[0].removedAt,'2026-09-27T12:11:00.000Z');
   assert.throws(()=>calendar.startProposal(removed,command('proposal-without-photo',{proposalId:'kp-missing-media'}),{now:'2026-09-27T12:11:30Z'}),error=>error.code==='VIEWING_MEDIA_REQUIRED'&&!error.details.hasPhoto&&error.details.hasVideo);
+  assert.equal(calendar.canStartProposal(completed),true);
+  assert.equal(calendar.canStartProposal(removed),false);
   const replay=calendar.removeAttachment(removed,command('remove-photo',{viewingId:'viewing-op-schedule',attachmentId:'photo-1'}),{now:'2026-09-27T12:12:00Z'});
   assert.deepEqual(replay,removed);
   assert.equal(replay.phase0.spaceCard.work.operations.filter(item=>item.id==='remove-photo').length,1);
+});
+
+test('proposal readiness checks media on the linked completed viewing',()=>{
+  const uploadedPhoto={id:'photo',mimeType:'image/jpeg',uploaded:true};
+  const uploadedVideo={id:'video',kind:'video',status:'uploaded'};
+  const selected={id:'selected',status:'completed',attachments:[{...uploadedPhoto,status:'removed'},uploadedVideo]};
+  const newer={id:'newer',status:'completed',attachments:[uploadedPhoto,uploadedVideo]};
+  const source=project('linked-viewing',{
+    status:'in_work',pipeline:{status:'viewing_completed',viewingId:selected.id},viewings:[selected,newer]
+  });
+  assert.equal(calendar.canStartProposal(source),false);
+  assert.throws(()=>calendar.startProposal(source,command('proposal')),error=>error.code==='VIEWING_MEDIA_REQUIRED'&&!error.details.hasPhoto);
+  source.phase0.spaceCard.work.pipeline.viewingId=newer.id;
+  assert.equal(calendar.canStartProposal(source),true);
+  newer.status='scheduled';
+  assert.equal(calendar.canStartProposal(source),false);
+  assert.throws(()=>calendar.startProposal(source,command('proposal')),error=>error.code==='VIEWING_MEDIA_REQUIRED');
 });
 
 test('proposal handoff and rejection close work without changing or deleting the project id',()=>{
@@ -266,7 +285,7 @@ test('closed and terminal cards cannot be selected again and takeSpaceIntoWork h
   assert.equal(cardModel.evaluate({address:'x',work:rejected.phase0.spaceCard.work}).reasons.includes('already_in_work'),true);
   assert.deepEqual(calendar.listInWork([closed,rejected]),[]);
   const source=fs.readFileSync(path.join(ROOT,'phase0-services.js'),'utf8');
-  const start=source.indexOf('  takeSpaceIntoWork(projectId)');
+  const start=source.indexOf('  takeSpaceIntoWork(projectId');
   const end=source.indexOf('\n  readiness(project)',start);
   const body=source.slice(start,end);
   assert.match(body,/existingWork\.takenAt/);

@@ -23,6 +23,7 @@ const attachments = computed(() => (activeViewing.value?.attachments || []).filt
 const hasPhoto = computed(() => attachments.value.some((item: any) => item.kind === 'photo' && item.status === 'uploaded'))
 const hasVideo = computed(() => attachments.value.some((item: any) => item.kind === 'video' && item.status === 'uploaded'))
 const canCompleteViewing = computed(() => activeViewing.value?.status === 'scheduled' && viewingStarted.value && hasPhoto.value && hasVideo.value && !busy.value)
+const canStartProposal = computed(() => !busy.value && Boolean(api()?.calendar.canStartProposal?.(props.project)))
 const viewingStarted = computed(() => Boolean(activeViewing.value && (
   activeViewing.value.status === 'completed'
   || new Date(activeViewing.value.startsAt).getTime() <= Date.now()
@@ -138,6 +139,7 @@ async function rejectProject() {
 }
 
 async function startProposal() {
+  if (!canStartProposal.value) return
   try {
     const saved = service().startProposal(props.project.id, { operationId: operation('proposal'), proposalId: `proposal-${props.project.id}`, actorId: actor.value.id })
     done(saved, 'Помещение передано на этап КП.')
@@ -186,6 +188,6 @@ async function startProposal() {
         <div class="card-actions"><button class="button danger compact" :disabled="!rejection.reason || !rejection.comment" @click="rejectProject">Зафиксировать отказ</button></div>
       </section>
     </div>
-    <div v-if="pipeline === 'viewing_completed'" class="workflow-final-action"><button class="button accent" @click="startProposal">Сформировать КП</button></div>
+    <div v-if="pipeline === 'viewing_completed'" class="workflow-final-action"><button class="button accent" :disabled="!canStartProposal" :title="!canStartProposal && !busy ? 'Добавьте фото и видео завершённого просмотра' : ''" @click="startProposal">Сформировать КП</button></div>
   </div>
 </template>

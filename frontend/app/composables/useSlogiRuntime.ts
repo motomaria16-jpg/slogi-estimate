@@ -6,6 +6,7 @@ export function useSlogiRuntime() {
     if (!import.meta.client || !ready.value) return null
     return {
       phase0: window.SlogiPhase0,
+      spaceCard: window.SlogiSearchSpaceCard,
       workflow: window.SlogiWorkflow,
       pro: window.SlogiPro,
       cloud: window.SlogiCloud,

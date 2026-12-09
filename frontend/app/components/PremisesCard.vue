@@ -13,6 +13,7 @@ const emit = defineEmits<{
   remove: [item: any]
   reject: [item: any]
 }>()
+const { api } = useSlogiRuntime()
 
 const isProject = computed(() => Boolean(props.item?.phase0))
 const card = computed(() => isProject.value ? projectCard(props.item) : props.item)
@@ -34,7 +35,7 @@ const rent = computed(() => card.value?.rentMonthly ?? props.item?.rentMonthly ?
 const area = computed(() => card.value?.area ?? props.item?.area)
 const floor = computed(() => props.item?.floor ?? props.item?.phase0?.floor)
 const ceiling = computed(() => card.value?.ceilingHeight ?? props.item?.ceilingHeight)
-const canOpenWorkflow = computed(() => workflowTabReady(props.item))
+const canOpenWorkflow = computed(() => workflowTabReady(props.item, api()?.spaceCard?.accompanimentMissingFields))
 const primaryLabel = computed(() => {
   if (props.context === 'search') return 'Взять в работу'
   if (props.context === 'in-work') {
